@@ -28,7 +28,12 @@ function normalizeName(term: string): string {
     .replace("Embeddings", "Embedding");
 }
 
-function spanKey(span: { sectionId: string; paragraphIndex: number; startOffset: number; endOffset: number }) {
+function spanKey(span: {
+  sectionId: string;
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+}) {
   return `${span.sectionId}:${span.paragraphIndex}:${span.startOffset}:${span.endOffset}`;
 }
 

@@ -6,8 +6,18 @@ describe("review system", () => {
     const generator = new MockReviewGenerator();
     const cards = await generator.generate({
       concepts: [
-        { id: "concept_attention", name: "Attention", description: "Token weighting.", sourceSpans: [] },
-        { id: "concept_embedding", name: "Embedding", description: "Vector representation.", sourceSpans: [] }
+        {
+          id: "concept_attention",
+          name: "Attention",
+          description: "Token weighting.",
+          sourceSpans: []
+        },
+        {
+          id: "concept_embedding",
+          name: "Embedding",
+          description: "Vector representation.",
+          sourceSpans: []
+        }
       ],
       states: [
         {

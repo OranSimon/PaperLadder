@@ -25,5 +25,7 @@ export interface ExplanationConceptExtractionInput {
 
 export interface ConceptExtractor {
   extractFromPaperSection(input: ConceptExtractionInput): Promise<ConceptExtractionResult>;
-  extractFromExplanation(input: ExplanationConceptExtractionInput): Promise<ConceptExtractionResult>;
+  extractFromExplanation(
+    input: ExplanationConceptExtractionInput
+  ): Promise<ConceptExtractionResult>;
 }

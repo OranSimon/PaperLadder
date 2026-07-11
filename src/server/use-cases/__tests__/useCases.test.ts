@@ -157,8 +157,12 @@ describe("server use-cases", () => {
       })
     });
 
-    const activeConcept = activePaper.concepts.find(({ concept }) => concept.name === "Retrieval")?.concept;
-    const knownConcept = activePaper.concepts.find(({ concept }) => concept.name === "Embedding")?.concept;
+    const activeConcept = activePaper.concepts.find(
+      ({ concept }) => concept.name === "Retrieval"
+    )?.concept;
+    const knownConcept = activePaper.concepts.find(
+      ({ concept }) => concept.name === "Embedding"
+    )?.concept;
     const reviewConcept = activePaper.concepts.find(
       ({ concept }) => concept.name === "Cosine Similarity"
     )?.concept;
@@ -191,8 +195,12 @@ describe("server use-cases", () => {
     expect(cardConceptIds).toContain(reviewConcept!.id);
     expect(cardConceptIds).not.toContain(knownConcept!.id);
     expect(result.cards.filter((card) => card.prompt.includes("Softmax"))).toHaveLength(1);
-    expect(result.cards.filter((card) => card.prompt.includes("Vector Representation"))).toHaveLength(1);
-    expect(firstPaper.concepts.some(({ concept }) => cardConceptIds.includes(concept.id))).toBe(false);
+    expect(
+      result.cards.filter((card) => card.prompt.includes("Vector Representation"))
+    ).toHaveLength(1);
+    expect(firstPaper.concepts.some(({ concept }) => cardConceptIds.includes(concept.id))).toBe(
+      false
+    );
   });
 
   it("keeps active review scope isolated for interleaved users", async () => {
@@ -222,12 +230,18 @@ describe("server use-cases", () => {
       })
     });
 
-    const retrievalConceptA = paperA.concepts.find(({ concept }) => concept.name === "Retrieval")?.concept;
-    const knownConceptA = paperA.concepts.find(({ concept }) => concept.name === "Embedding")?.concept;
+    const retrievalConceptA = paperA.concepts.find(
+      ({ concept }) => concept.name === "Retrieval"
+    )?.concept;
+    const knownConceptA = paperA.concepts.find(
+      ({ concept }) => concept.name === "Embedding"
+    )?.concept;
     const reviewConceptA = paperA.concepts.find(
       ({ concept }) => concept.name === "Cosine Similarity"
     )?.concept;
-    const knownConceptB = paperB.concepts.find(({ concept }) => concept.name === "Transformer")?.concept;
+    const knownConceptB = paperB.concepts.find(
+      ({ concept }) => concept.name === "Transformer"
+    )?.concept;
 
     expect(retrievalConceptA).toBeDefined();
     expect(knownConceptA).toBeDefined();
@@ -262,8 +276,12 @@ describe("server use-cases", () => {
     expect(reviewAConceptIds).toContain(reviewConceptA!.id);
     expect(reviewAConceptIds).not.toContain(knownConceptA!.id);
     expect(reviewA.cards.filter((card) => card.prompt.includes("Softmax"))).toHaveLength(1);
-    expect(reviewA.cards.filter((card) => card.prompt.includes("Vector Representation"))).toHaveLength(1);
-    expect(paperB.concepts.some(({ concept }) => reviewAConceptIds.includes(concept.id))).toBe(false);
+    expect(
+      reviewA.cards.filter((card) => card.prompt.includes("Vector Representation"))
+    ).toHaveLength(1);
+    expect(paperB.concepts.some(({ concept }) => reviewAConceptIds.includes(concept.id))).toBe(
+      false
+    );
     expect(reviewAAnswers).not.toContain(
       `Mock concept extracted from the Paper B Section ${suffix} section.`
     );
@@ -271,7 +289,9 @@ describe("server use-cases", () => {
     expect(reviewBConceptIds).not.toContain(knownConceptB!.id);
     expect(reviewB.cards.some((card) => card.prompt.includes("Softmax"))).toBe(false);
     expect(reviewB.cards.some((card) => card.prompt.includes("Vector Representation"))).toBe(false);
-    expect(paperA.concepts.some(({ concept }) => reviewBConceptIds.includes(concept.id))).toBe(false);
+    expect(paperA.concepts.some(({ concept }) => reviewBConceptIds.includes(concept.id))).toBe(
+      false
+    );
     expect(reviewBAnswers).not.toContain(
       `Mock concept extracted from the Paper A Section ${suffix} section.`
     );

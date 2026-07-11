@@ -18,7 +18,9 @@ describe("user knowledge", () => {
 
     expect(firstState.state).toBe("unknown");
     expect(secondState.state).toBe("known");
-    await expect(repository.getConceptState("user_demo", "concept_attention")).resolves.toMatchObject({
+    await expect(
+      repository.getConceptState("user_demo", "concept_attention")
+    ).resolves.toMatchObject({
       state: "known"
     });
   });

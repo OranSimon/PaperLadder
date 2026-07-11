@@ -134,6 +134,7 @@ docs:
 ### Task 1: Scaffold Next.js, Tooling, and App Shell
 
 **Files:**
+
 - Create: `package.json`
 - Create: `tsconfig.json`
 - Create: `next.config.mjs`
@@ -145,6 +146,7 @@ docs:
 - Create: `src/app/page.tsx`
 
 **Interfaces:**
+
 - Produces: npm scripts `dev`, `build`, `lint`, `typecheck`, `test`, `test:watch`, `format`.
 - Produces: path alias `@/*` for `src/*`.
 
@@ -330,7 +332,8 @@ export default function HomePage() {
           <p className="eyebrow">PaperLadder Phase 0</p>
           <h1>Turn a paper into a prerequisite ladder.</h1>
           <p className="lede">
-            Paste research text, extract mock concepts, mark what you know, and preview review cards.
+            Paste research text, extract mock concepts, mark what you know, and preview review
+            cards.
           </p>
         </div>
       </section>
@@ -364,7 +367,13 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
 }
 
 button,
@@ -436,6 +445,7 @@ git commit -m "chore: scaffold PaperLadder app"
 ### Task 2: Shared Utilities and Paper Structure Schemas
 
 **Files:**
+
 - Create: `src/modules/shared/errors.ts`
 - Create: `src/modules/shared/ids.ts`
 - Create: `src/modules/shared/result.ts`
@@ -446,6 +456,7 @@ git commit -m "chore: scaffold PaperLadder app"
 - Create: `src/modules/paper-structure/service.ts`
 
 **Interfaces:**
+
 - Produces: `makeId(prefix: string): string`
 - Produces: `parseOrThrow<T>(schema: z.ZodSchema<T>, value: unknown): T`
 - Produces: `PaperStructure`, `PaperSection`, `SourceSpan`, `Paper`
@@ -490,8 +501,7 @@ Write `src/modules/shared/result.ts`:
 
 ```ts
 export type Result<TValue, TError = Error> =
-  | { ok: true; value: TValue }
-  | { ok: false; error: TError };
+  { ok: true; value: TValue } | { ok: false; error: TError };
 
 export function ok<TValue>(value: TValue): Result<TValue> {
   return { ok: true, value };
@@ -569,12 +579,7 @@ Write `src/modules/paper-structure/types.ts`:
 ```ts
 import type { z } from "zod";
 import type { Brand } from "@/modules/shared/ids";
-import {
-  paperSchema,
-  paperSectionSchema,
-  paperStructureSchema,
-  sourceSpanSchema
-} from "./schemas";
+import { paperSchema, paperSectionSchema, paperStructureSchema, sourceSpanSchema } from "./schemas";
 
 export type PaperId = Brand<string, "PaperId">;
 export type PaperSectionId = Brand<string, "PaperSectionId">;
@@ -618,6 +623,7 @@ git commit -m "feat: add shared utilities and paper structure schema"
 ### Task 3: Paper Ingestion Module With Validation Test
 
 **Files:**
+
 - Create: `src/modules/paper-ingestion/types.ts`
 - Create: `src/modules/paper-ingestion/schemas.ts`
 - Create: `src/modules/paper-ingestion/service.ts`
@@ -625,6 +631,7 @@ git commit -m "feat: add shared utilities and paper structure schema"
 - Create: `src/modules/paper-ingestion/__tests__/paperIngestion.test.ts`
 
 **Interfaces:**
+
 - Consumes: `PaperStructure` from `src/modules/paper-structure/types.ts`
 - Produces: `PaperIngestionInput`
 - Produces: `PaperIngestionService.ingest(input: PaperIngestionInput): Promise<PaperStructure>`
@@ -777,6 +784,7 @@ git commit -m "feat: add mock paper ingestion"
 ### Task 4: Concept Extraction and Concept Graph
 
 **Files:**
+
 - Create: `src/modules/concept-extraction/types.ts`
 - Create: `src/modules/concept-extraction/schemas.ts`
 - Create: `src/modules/concept-extraction/service.ts`
@@ -789,6 +797,7 @@ git commit -m "feat: add mock paper ingestion"
 - Create: `src/modules/concept-graph/__tests__/recursiveConceptGraph.test.ts`
 
 **Interfaces:**
+
 - Produces: `Concept`, `ConceptRelation`, `ConceptExtractionResult`
 - Produces: `ConceptExtractor.extractFromPaperSection(input): Promise<ConceptExtractionResult>`
 - Produces: `ConceptExtractor.extractFromExplanation(input): Promise<ConceptExtractionResult>`
@@ -839,7 +848,12 @@ describe("concept graph", () => {
     const graph = new InMemoryConceptGraphRepository();
     await graph.addConcepts([
       { id: "concept_parent", name: "Attention", description: "Token weighting.", sourceSpans: [] },
-      { id: "concept_child", name: "Softmax", description: "Normalized exponential.", sourceSpans: [] }
+      {
+        id: "concept_child",
+        name: "Softmax",
+        description: "Normalized exponential.",
+        sourceSpans: []
+      }
     ]);
     await graph.addRelations([
       {
@@ -934,7 +948,9 @@ export interface ExplanationConceptExtractionInput {
 
 export interface ConceptExtractor {
   extractFromPaperSection(input: ConceptExtractionInput): Promise<ConceptExtractionResult>;
-  extractFromExplanation(input: ExplanationConceptExtractionInput): Promise<ConceptExtractionResult>;
+  extractFromExplanation(
+    input: ExplanationConceptExtractionInput
+  ): Promise<ConceptExtractionResult>;
 }
 ```
 
@@ -1144,6 +1160,7 @@ git commit -m "feat: add mock concept extraction and graph"
 ### Task 5: User Knowledge Repository
 
 **Files:**
+
 - Create: `src/modules/user-knowledge/types.ts`
 - Create: `src/modules/user-knowledge/schemas.ts`
 - Create: `src/modules/user-knowledge/service.ts`
@@ -1151,6 +1168,7 @@ git commit -m "feat: add mock concept extraction and graph"
 - Create: `src/modules/user-knowledge/__tests__/userKnowledge.test.ts`
 
 **Interfaces:**
+
 - Produces: `UserKnowledgeRepository`
 - Produces: `getConceptState(userId: string, conceptId: string): Promise<UserConceptState | null>`
 - Produces: `setConceptState(input: SetUserConceptStateInput): Promise<UserConceptState>`
@@ -1181,7 +1199,9 @@ describe("user knowledge", () => {
 
     expect(firstState.state).toBe("unknown");
     expect(secondState.state).toBe("known");
-    await expect(repository.getConceptState("user_demo", "concept_attention")).resolves.toMatchObject({
+    await expect(
+      repository.getConceptState("user_demo", "concept_attention")
+    ).resolves.toMatchObject({
       state: "known"
     });
   });
@@ -1310,6 +1330,7 @@ git commit -m "feat: add user knowledge repository"
 ### Task 6: Tutor Agent, Review System, Processing Jobs, and LLM Abstraction
 
 **Files:**
+
 - Create: `src/modules/tutor-agent/types.ts`
 - Create: `src/modules/tutor-agent/schemas.ts`
 - Create: `src/modules/tutor-agent/service.ts`
@@ -1330,6 +1351,7 @@ git commit -m "feat: add user knowledge repository"
 - Create: `src/modules/llm/mockProvider.ts`
 
 **Interfaces:**
+
 - Produces: `TutorAgent.explainConcept(input): Promise<TutorExplanation>`
 - Produces: `ReviewGenerator.generate(input): Promise<ReviewCard[]>`
 - Produces: `ProcessingJobRepository`
@@ -1378,8 +1400,18 @@ describe("review system", () => {
     const generator = new MockReviewGenerator();
     const cards = await generator.generate({
       concepts: [
-        { id: "concept_attention", name: "Attention", description: "Token weighting.", sourceSpans: [] },
-        { id: "concept_embedding", name: "Embedding", description: "Vector representation.", sourceSpans: [] }
+        {
+          id: "concept_attention",
+          name: "Attention",
+          description: "Token weighting.",
+          sourceSpans: []
+        },
+        {
+          id: "concept_embedding",
+          name: "Embedding",
+          description: "Vector representation.",
+          sourceSpans: []
+        }
       ],
       states: [
         {
@@ -1487,7 +1519,9 @@ export class MockTutorAgent implements TutorAgent {
       conceptId: parsed.concept.id,
       title: parsed.concept.name,
       explanation: `${parsed.concept.name} is a prerequisite concept because it explains how a model connects the paper's method to mathematical operations. In this mock explanation, it depends on softmax and vector representation.`,
-      examples: [`A paper may use ${parsed.concept.name} to connect input tokens to relevant context.`],
+      examples: [
+        `A paper may use ${parsed.concept.name} to connect input tokens to relevant context.`
+      ],
       formulas: parsed.concept.name === "Attention" ? ["softmax(QK^T / sqrt(d_k))V"] : [],
       childConcepts
     });
@@ -1570,7 +1604,9 @@ export class MockReviewGenerator implements ReviewGenerator {
     const statesByConceptId = new Map(parsed.states.map((state) => [state.conceptId, state]));
 
     return parsed.concepts
-      .filter((concept) => reviewableStates.has(statesByConceptId.get(concept.id)?.state ?? "unknown"))
+      .filter((concept) =>
+        reviewableStates.has(statesByConceptId.get(concept.id)?.state ?? "unknown")
+      )
       .map((concept) =>
         parseOrThrow(reviewCardSchema, {
           id: makeId("card"),
@@ -1757,6 +1793,7 @@ git commit -m "feat: add tutor review job and llm abstractions"
 ### Task 7: Server Wiring and Use Cases
 
 **Files:**
+
 - Create: `src/server/repositories.ts`
 - Create: `src/server/use-cases/ingestPaperText.ts`
 - Create: `src/server/use-cases/extractConceptsForPaper.ts`
@@ -1765,6 +1802,7 @@ git commit -m "feat: add tutor review job and llm abstractions"
 - Create: `src/server/use-cases/generateReviewCards.ts`
 
 **Interfaces:**
+
 - Consumes all module interfaces from Tasks 3-6.
 - Produces: `repositories` singleton for Phase 0 in-memory dependencies.
 - Produces use-case functions called by API routes.
@@ -1804,7 +1842,10 @@ export async function ingestPaperText(input: { text: string }) {
   const job = await repositories.processingJobs.create("paper_ingestion");
   await repositories.processingJobs.updateState(job.id, "processing");
   try {
-    const paper = await repositories.ingestionService.ingest({ kind: "raw_text", text: input.text });
+    const paper = await repositories.ingestionService.ingest({
+      kind: "raw_text",
+      text: input.text
+    });
     const completedJob = await repositories.processingJobs.updateState(job.id, "completed");
     return { paper, job: completedJob };
   } catch (error) {
@@ -1936,6 +1977,7 @@ git commit -m "feat: add PaperLadder use cases"
 ### Task 8: API Routes
 
 **Files:**
+
 - Create: `src/app/api/papers/route.ts`
 - Create: `src/app/api/concepts/extract/route.ts`
 - Create: `src/app/api/concepts/state/route.ts`
@@ -1943,6 +1985,7 @@ git commit -m "feat: add PaperLadder use cases"
 - Create: `src/app/api/review/route.ts`
 
 **Interfaces:**
+
 - Consumes use-cases from Task 7.
 - Produces JSON API routes for the UI.
 - Uses fixed `demo-user` user ID.
@@ -2060,6 +2103,7 @@ git commit -m "feat: add PaperLadder API routes"
 ### Task 9: Interactive UI Components and Page Integration
 
 **Files:**
+
 - Create: `src/components/PaperInput.tsx`
 - Create: `src/components/ConceptList.tsx`
 - Create: `src/components/ConceptCard.tsx`
@@ -2069,6 +2113,7 @@ git commit -m "feat: add PaperLadder API routes"
 - Modify: `src/app/globals.css`
 
 **Interfaces:**
+
 - Consumes API routes from Task 8.
 - Produces a working browser loop: paste text, extract concepts, mark state, explain unfamiliar concept, show child concepts, preview review cards.
 
@@ -2600,6 +2645,7 @@ git commit -m "feat: build PaperLadder phase zero UI"
 ### Task 10: Documentation and Final Verification
 
 **Files:**
+
 - Create: `docs/ARCHITECTURE.md`
 - Create: `docs/ARCHITECTURE_RULES.md`
 - Create: `docs/DEVELOPMENT.md`
@@ -2607,6 +2653,7 @@ git commit -m "feat: build PaperLadder phase zero UI"
 - Create: `docs/FUTURE_PYTHON_WORKER.md`
 
 **Interfaces:**
+
 - Produces project documentation required by the Phase 0 spec.
 - Produces final verification evidence.
 
@@ -2614,7 +2661,7 @@ git commit -m "feat: build PaperLadder phase zero UI"
 
 Write `docs/ARCHITECTURE.md`:
 
-```md
+````md
 # PaperLadder Architecture
 
 PaperLadder Phase 0 is a single Next.js app at the repository root.
@@ -2624,11 +2671,13 @@ The dependency direction is:
 ```text
 React UI -> API routes/use-cases -> modules/services/repositories -> mock providers
 ```
+````
 
 `src/app` owns pages and API routes. `src/components` owns presentational React components. `src/modules` owns domain types, schemas, service interfaces, and in-memory implementations. `src/server/use-cases` owns product workflows.
 
 The core loop is raw text ingestion, mock paper structure creation, mock concept extraction, user familiarity updates, mock tutor explanation, child concept creation, and review card preview.
-```
+
+````
 
 Write `docs/ARCHITECTURE_RULES.md`:
 
@@ -2644,11 +2693,11 @@ Write `docs/ARCHITECTURE_RULES.md`:
 - The `llm` module is the only place future LLM SDK calls may be introduced.
 - Phase 0 repositories are in-memory only.
 - Python worker assumptions stay outside UI components and core React state.
-```
+````
 
 Write `docs/DEVELOPMENT.md`:
 
-```md
+````md
 # Development
 
 Install dependencies:
@@ -2656,6 +2705,7 @@ Install dependencies:
 ```bash
 npm install
 ```
+````
 
 Start the app:
 
@@ -2677,7 +2727,8 @@ Format code:
 ```bash
 npm run format
 ```
-```
+
+````
 
 Write `docs/ROADMAP.md`:
 
@@ -2703,11 +2754,11 @@ Add real LLM-backed concept extraction and tutoring through the `llm` abstractio
 ## Phase 4
 
 Add review scheduling, authentication, multi-user persistence, and cross-paper knowledge reuse.
-```
+````
 
 Write `docs/FUTURE_PYTHON_WORKER.md`:
 
-```md
+````md
 # Future Python Worker
 
 Phase 0 keeps paper ingestion, concept extraction, and tutoring behind TypeScript interfaces.
@@ -2722,11 +2773,13 @@ User submits paper
 -> worker writes results to PostgreSQL or returns typed results
 -> TypeScript API serves structured data to the UI
 ```
+````
 
 The UI should not know whether results came from mock TypeScript, a TypeScript LLM provider, or a Python worker.
 
 The worker boundary should preserve the existing domain shapes: `PaperStructure`, `ConceptExtractionResult`, `TutorExplanation`, and `ProcessingJob`.
-```
+
+````
 
 - [ ] **Step 2: Run final verification**
 
@@ -2737,7 +2790,7 @@ npm run lint
 npm run typecheck
 npm run test
 npm run build
-```
+````
 
 Expected: all commands PASS.
 

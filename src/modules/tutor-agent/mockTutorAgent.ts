@@ -26,7 +26,9 @@ export class MockTutorAgent implements TutorAgent {
       conceptId: parsed.concept.id,
       title: parsed.concept.name,
       explanation: `${parsed.concept.name} is a prerequisite concept because it explains how a model connects the paper's method to mathematical operations. In this mock explanation, it depends on softmax and vector representation.`,
-      examples: [`A paper may use ${parsed.concept.name} to connect input tokens to relevant context.`],
+      examples: [
+        `A paper may use ${parsed.concept.name} to connect input tokens to relevant context.`
+      ],
       formulas: parsed.concept.name === "Attention" ? ["softmax(QK^T / sqrt(d_k))V"] : [],
       childConcepts
     });

@@ -20,7 +20,10 @@ export async function extractConceptsForPaper(input: { userId: string; paper: Pa
   }
 
   const concepts = [...new Map(extractedConcepts.map((concept) => [concept.id, concept])).values()];
-  setActivePaperConceptIds(parsed.userId, concepts.map((concept) => concept.id));
+  setActivePaperConceptIds(
+    parsed.userId,
+    concepts.map((concept) => concept.id)
+  );
   const states = await Promise.all(
     concepts.map(async (concept) => ({
       concept,

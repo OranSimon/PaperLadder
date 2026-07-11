@@ -6,7 +6,12 @@ describe("concept graph", () => {
     const graph = new InMemoryConceptGraphRepository();
     await graph.addConcepts([
       { id: "concept_parent", name: "Attention", description: "Token weighting.", sourceSpans: [] },
-      { id: "concept_child", name: "Softmax", description: "Normalized exponential.", sourceSpans: [] }
+      {
+        id: "concept_child",
+        name: "Softmax",
+        description: "Normalized exponential.",
+        sourceSpans: []
+      }
     ]);
     await graph.addRelations([
       {

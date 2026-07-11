@@ -6,7 +6,10 @@ export async function ingestPaperText(input: { text: string }) {
   const job = await repositories.processingJobs.create("paper_ingestion");
   await repositories.processingJobs.updateState(job.id, "processing");
   try {
-    const paper = await repositories.ingestionService.ingest({ kind: "raw_text", text: parsed.text });
+    const paper = await repositories.ingestionService.ingest({
+      kind: "raw_text",
+      text: parsed.text
+    });
     const completedJob = await repositories.processingJobs.updateState(job.id, "completed");
     return { paper, job: completedJob };
   } catch (error) {

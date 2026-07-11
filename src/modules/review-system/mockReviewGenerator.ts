@@ -12,7 +12,9 @@ export class MockReviewGenerator implements ReviewGenerator {
     const statesByConceptId = new Map(parsed.states.map((state) => [state.conceptId, state]));
 
     return parsed.concepts
-      .filter((concept) => reviewableStates.has(statesByConceptId.get(concept.id)?.state ?? "unknown"))
+      .filter((concept) =>
+        reviewableStates.has(statesByConceptId.get(concept.id)?.state ?? "unknown")
+      )
       .map((concept) =>
         parseOrThrow(reviewCardSchema, {
           id: makeId("card"),

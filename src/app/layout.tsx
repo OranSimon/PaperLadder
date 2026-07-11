@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "PaperLadder",
-  description: "Prerequisite-driven research paper learning"
+  description: "Understand the paper. Capture how you learned it."
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

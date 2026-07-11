@@ -1,6 +1,5 @@
 export type Result<TValue, TError = Error> =
-  | { ok: true; value: TValue }
-  | { ok: false; error: TError };
+  { ok: true; value: TValue } | { ok: false; error: TError };
 
 export function ok<TValue>(value: TValue): Result<TValue> {
   return { ok: true, value };

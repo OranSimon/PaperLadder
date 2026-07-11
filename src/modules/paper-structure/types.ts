@@ -1,11 +1,6 @@
 import type { z } from "zod";
 import type { Brand } from "@/modules/shared/ids";
-import {
-  paperSchema,
-  paperSectionSchema,
-  paperStructureSchema,
-  sourceSpanSchema
-} from "./schemas";
+import { paperSchema, paperSectionSchema, paperStructureSchema, sourceSpanSchema } from "./schemas";
 
 export type PaperId = Brand<string, "PaperId">;
 export type PaperSectionId = Brand<string, "PaperSectionId">;
