@@ -1,8 +1,15 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InquiryAnswer } from "@/modules/inquiry/types";
-import type { PaperAnalysis, SourceAnchor } from "@/modules/paper-analysis/types";
-import type { WorkspaceDependencies } from "../workspaceDependencies";
+import type {
+  AnalysisStagePatch,
+  PaperAnalysis,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
+import {
+  createHttpPaperAnalysisClient,
+  type WorkspaceDependencies
+} from "../workspaceDependencies";
 import { usePaperWorkspace } from "../usePaperWorkspace";
 import {
   selectActiveInquiry,
@@ -18,37 +25,59 @@ const source: SourceAnchor = {
   blockId: "block_1",
   startOffset: 0,
   endOffset: 9,
-  quote: "Attention"
+  selectedText: "Attention"
 };
+
+const paperText = "Paper source text with enough detail for a grounded analysis request.";
 
 const testAnalysis: PaperAnalysis = {
   id: "analysis_1",
   paperId: "paper_1",
   document: {
-    id: "document_1",
+    id: "paper_1",
     title: "Attention Paper",
-    authors: [],
-    year: 2026,
-    venue: "Test",
     sections: [
       {
         id: "section_1",
+        paperId: "paper_1",
         title: "Abstract",
-        blocks: [{ id: "block_1", kind: "paragraph", text: "Attention removes recurrence." }],
-        conceptCount: 1,
-        claimCount: 1
+        order: 0,
+        level: 1,
+        blockIds: ["block_1"]
       }
-    ]
+    ],
+    blocks: [
+      {
+        id: "block_1",
+        paperId: "paper_1",
+        sectionId: "section_1",
+        order: 0,
+        kind: "paragraph",
+        text: "Attention removes recurrence."
+      }
+    ],
+    parseWarnings: [],
+    createdAt: "2026-01-01T00:00:00.000Z"
   },
   overview: {
-    researchQuestion: { id: "question_1", label: "Question", summary: "Summary", source },
-    contributions: [],
-    method: { id: "method_1", label: "Method", summary: "Summary", source },
-    findings: [],
+    objective: {
+      id: "objective_1",
+      text: "Summary",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    },
+    researchQuestion: {
+      id: "question_1",
+      text: "Summary",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    },
+    coreContributions: [],
+    methodSummary: [],
+    mainFindings: [],
     limitations: []
   },
-  arguments: [],
   concepts: [],
+  argumentNodes: [],
+  argumentRelations: [],
   annotations: [
     {
       id: "annotation_1",
@@ -64,8 +93,108 @@ const testAnalysis: PaperAnalysis = {
       source,
       target: { kind: "argument", itemId: "argument_1" }
     }
-  ]
+  ],
+  metadata: {
+    provider: "mock",
+    model: "mock",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    pipelineVersion: "test",
+    promptVersions: { overview: "test", concepts: "test", arguments: "test" }
+  },
+  stageStatuses: [
+    { stage: "structure", status: "completed" },
+    { stage: "overview", status: "completed" },
+    { stage: "concepts", status: "completed" },
+    { stage: "arguments", status: "failed", message: "Arguments failed.", retryable: true }
+  ],
+  validationWarnings: []
 };
+
+const testArgumentPatch: AnalysisStagePatch = {
+  stage: "arguments",
+  paperId: "paper_1",
+  argumentNodes: [
+    {
+      id: "argument_retry",
+      kind: "claim",
+      statement: "Attention removes recurrence.",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    }
+  ],
+  argumentRelations: [],
+  annotations: [],
+  warnings: [],
+  status: { stage: "arguments", status: "completed" },
+  metadata: {
+    provider: "mock",
+    model: "mock",
+    generatedAt: "2026-01-02T00:00:00.000Z",
+    durationMs: 12,
+    promptVersion: "test-retry"
+  }
+};
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function analysisForPaper(paperId: string): PaperAnalysis {
+  const nextSource: SourceAnchor = {
+    ...source,
+    paperId,
+    sectionId: `${paperId}_section`,
+    blockId: `${paperId}_block`
+  };
+  return {
+    ...testAnalysis,
+    id: `${paperId}_analysis`,
+    paperId,
+    document: {
+      ...testAnalysis.document,
+      id: paperId,
+      sections: [
+        {
+          ...testAnalysis.document.sections[0],
+          id: nextSource.sectionId,
+          paperId,
+          blockIds: [nextSource.blockId]
+        }
+      ],
+      blocks: [
+        {
+          ...testAnalysis.document.blocks[0],
+          id: nextSource.blockId,
+          paperId,
+          sectionId: nextSource.sectionId
+        }
+      ]
+    },
+    overview: {
+      ...testAnalysis.overview!,
+      objective: {
+        ...testAnalysis.overview!.objective,
+        provenance: { ...testAnalysis.overview!.objective.provenance, sourceAnchors: [nextSource] }
+      },
+      researchQuestion: {
+        ...testAnalysis.overview!.researchQuestion,
+        provenance: {
+          ...testAnalysis.overview!.researchQuestion.provenance,
+          sourceAnchors: [nextSource]
+        }
+      }
+    },
+    annotations: testAnalysis.annotations.map((annotation) => ({
+      ...annotation,
+      source: nextSource
+    }))
+  };
+}
 
 const rootAnswer: InquiryAnswer = {
   summary: "It enables parallel processing.",
@@ -81,68 +210,13 @@ const followUpAnswer: InquiryAnswer = {
   summary: "Self-attention replaces recurrent state updates."
 };
 
-const paper = {
-  id: "paper_1",
-  title: "Attention Paper",
-  sections: [
-    {
-      id: "section_1",
-      title: "Abstract",
-      paragraphs: ["Attention removes recurrence."],
-      sourceSpan: { sectionId: "section_1", paragraphIndex: 0, startOffset: 0, endOffset: 29 }
-    }
-  ],
-  createdAt: "2026-07-10T12:00:00.000Z"
-};
-
-const concepts = [
-  {
-    concept: {
-      id: "concept_1",
-      name: "Attention",
-      description: "Token interactions",
-      sourceSpans: [{ sectionId: "section_1", paragraphIndex: 0, startOffset: 0, endOffset: 9 }]
-    },
-    state: null
-  }
-];
-
-function fetchMockForPaperAndConcepts(input: string | URL | Request, init?: RequestInit) {
-  const url = String(input);
-  if (url === "/api/papers") {
-    expect(init?.method).toBe("POST");
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          paper,
-          job: {
-            id: "job_1",
-            kind: "paper_ingestion",
-            state: "completed",
-            createdAt: "2026-07-10T12:00:00.000Z",
-            updatedAt: "2026-07-10T12:00:01.000Z"
-          }
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      )
-    );
-  }
-  if (url === "/api/concepts/extract") {
-    expect(init?.method).toBe("POST");
-    return Promise.resolve(
-      new Response(JSON.stringify({ concepts }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" }
-      })
-    );
-  }
-  return Promise.reject(new Error(`Unexpected endpoint: ${url}`));
-}
-
 function createDependencies(): WorkspaceDependencies {
   let id = 0;
   return {
-    paperAnalysisProvider: { analyze: vi.fn().mockResolvedValue(testAnalysis) },
+    analysisClient: {
+      analyze: vi.fn().mockResolvedValue(testAnalysis),
+      retryStage: vi.fn().mockResolvedValue(testArgumentPatch)
+    },
     inquiryAnswerProvider: {
       answer: vi.fn().mockResolvedValueOnce(rootAnswer).mockResolvedValueOnce(followUpAnswer)
     },
@@ -153,7 +227,7 @@ function createDependencies(): WorkspaceDependencies {
 async function analyze(
   result: ReturnType<typeof renderHook<ReturnType<typeof usePaperWorkspace>, unknown>>["result"]
 ) {
-  act(() => result.current.setPaperText("Paper source text"));
+  act(() => result.current.setPaperText(paperText));
   await act(async () => result.current.analyzePaper());
 }
 
@@ -161,27 +235,205 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("usePaperWorkspace", () => {
-  it("loads the bundled sample with its curated paper analysis", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
-    const { result } = renderHook(() => usePaperWorkspace());
+describe("PaperAnalysisClient", () => {
+  it("posts one strict full-analysis request through the injected fetch", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ kind: "full", analysis: testAnalysis }, { status: 200 })
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
 
-    act(() => result.current.loadSamplePaper());
-    await act(async () => result.current.analyzePaper());
-
-    expect(result.current.state.analysis?.document).toMatchObject({
-      title: "Attention Is All You Need",
-      authors: expect.arrayContaining(["Ashish Vaswani", "Noam Shazeer"]),
-      year: 2017,
-      venue: "NeurIPS"
+    await expect(client.analyze(paperText.repeat(4))).resolves.toEqual(testAnalysis);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "full", text: paperText.repeat(4) })
     });
-    expect(result.current.state.analysis?.overview.researchQuestion.summary).toContain(
-      "Can attention replace recurrence"
+  });
+
+  it("posts a strict single-stage request through the injected fetch", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ kind: "stage", patch: testArgumentPatch }, { status: 200 })
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.retryStage(paperText.repeat(4), "arguments")).resolves.toEqual(
+      testArgumentPatch
+    );
+    expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "stage", text: paperText.repeat(4), stage: "arguments" })
+    });
+  });
+
+  it("rejects a stage patch that contradicts the requested stage", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ kind: "stage", patch: testArgumentPatch }, { status: 200 })
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.retryStage(paperText.repeat(4), "concepts")).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
     );
   });
 
-  it("moves from import to workspace after ingestion, extraction, and analysis", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
+  it("rejects unknown fields in an otherwise valid stage patch", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          kind: "stage",
+          patch: { ...testArgumentPatch, reasoning_content: "private raw model marker" }
+        },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.retryStage(paperText.repeat(4), "arguments")).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+  });
+
+  it("rejects reasoning content nested in an otherwise valid full analysis", async () => {
+    const rawMarker = "private full-analysis reasoning marker";
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          kind: "full",
+          analysis: { ...testAnalysis, reasoning_content: rawMarker }
+        },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.analyze(paperText.repeat(4));
+    await expect(request).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+    await expect(request).rejects.not.toThrow(rawMarker);
+  });
+
+  it("rejects reasoning content nested in otherwise valid stage metadata", async () => {
+    const rawMarker = "private stage-metadata reasoning marker";
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          kind: "stage",
+          patch: {
+            ...testArgumentPatch,
+            metadata: { ...testArgumentPatch.metadata, reasoning_content: rawMarker }
+          }
+        },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.retryStage(paperText.repeat(4), "arguments");
+    await expect(request).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+    await expect(request).rejects.not.toThrow(rawMarker);
+  });
+
+  it("rejects unknown fields nested in a full-analysis array item", async () => {
+    const rawMarker = "private block-array marker";
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          kind: "full",
+          analysis: {
+            ...testAnalysis,
+            document: {
+              ...testAnalysis.document,
+              blocks: [{ ...testAnalysis.document.blocks[0], unexpected_detail: rawMarker }]
+            }
+          }
+        },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.analyze(paperText.repeat(4));
+    await expect(request).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+    await expect(request).rejects.not.toThrow(rawMarker);
+  });
+
+  it("redacts malformed success payload details", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        { kind: "full", analysis: { reasoning_content: "private raw model marker" } },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.analyze(paperText.repeat(4));
+    await expect(request).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+    await expect(request).rejects.not.toThrow(/reasoning_content|private raw model marker/);
+  });
+
+  it("rejects a full analysis whose document is bound to another paper", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          kind: "full",
+          analysis: {
+            ...testAnalysis,
+            paperId: "paper_other"
+          }
+        },
+        { status: 200 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.analyze(paperText.repeat(4))).rejects.toThrow(
+      "The paper analysis service returned an invalid response."
+    );
+  });
+
+  it("uses fixed public messages instead of raw server error bodies", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          error: {
+            code: "PAPER_TOO_SHORT",
+            message: "raw server marker with reasoning_content",
+            retryable: false
+          }
+        },
+        { status: 400 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.analyze(paperText.repeat(4));
+    await expect(request).rejects.toThrow("Paste at least 200 characters of paper text.");
+    await expect(request).rejects.not.toThrow(/raw server marker|reasoning_content/);
+  });
+
+  it("redacts transport failure details", async () => {
+    const fetcher = vi.fn(async () => {
+      throw new Error("network raw body reasoning_content secret");
+    });
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    const request = client.analyze(paperText.repeat(4));
+    await expect(request).rejects.toThrow("Unable to reach the paper analysis service.");
+    await expect(request).rejects.not.toThrow(/network raw body|reasoning_content|secret/);
+  });
+});
+
+describe("usePaperWorkspace", () => {
+  it("moves from import to workspace after one server analysis request", async () => {
     const dependencies = createDependencies();
     const { result } = renderHook(() => usePaperWorkspace(dependencies));
 
@@ -189,13 +441,273 @@ describe("usePaperWorkspace", () => {
 
     expect(result.current.state.mode).toBe("workspace");
     expect(result.current.state.analysis).toEqual(testAnalysis);
-    expect(dependencies.paperAnalysisProvider.analyze).toHaveBeenCalledWith(
-      expect.objectContaining({ originalText: "Paper source text", paper })
+    expect(dependencies.analysisClient.analyze).toHaveBeenCalledOnce();
+    expect(dependencies.analysisClient.analyze).toHaveBeenCalledWith(paperText);
+  });
+
+  it("retries only the selected stage and commits its validated patch", async () => {
+    const dependencies = createDependencies();
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    expect(result.current.retryableAnalysisStages).toEqual(["arguments"]);
+    let applied!: boolean;
+    await act(async () => {
+      applied = await result.current.retryAnalysisStage("arguments");
+    });
+
+    expect(applied).toBe(true);
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledOnce();
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(paperText, "arguments");
+    expect(result.current.state.analysis?.overview).toEqual(testAnalysis.overview);
+    expect(result.current.state.analysis?.argumentNodes).toEqual(testArgumentPatch.argumentNodes);
+    expect(result.current.state.retryingAnalysisStage).toBeNull();
+    expect(result.current.retryableAnalysisStages).toEqual([]);
+  });
+
+  it("does not call the API for a stage that is not failed and retryable", async () => {
+    const dependencies = createDependencies();
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let applied!: boolean;
+    await act(async () => {
+      applied = await result.current.retryAnalysisStage("overview");
+    });
+    expect(applied).toBe(false);
+    expect(dependencies.analysisClient.retryStage).not.toHaveBeenCalled();
+  });
+
+  it("preserves accepted analysis and uses a safe message when a stage retry fails", async () => {
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.retryStage).mockRejectedValueOnce(
+      new Error("raw server body reasoning_content secret")
+    );
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let applied!: boolean;
+    await act(async () => {
+      applied = await result.current.retryAnalysisStage("arguments");
+    });
+
+    expect(applied).toBe(false);
+    expect(result.current.state.status).toBe("ready");
+    expect(result.current.state.analysis?.overview).toEqual(testAnalysis.overview);
+    expect(result.current.state.analysis?.stageStatuses).toContainEqual({
+      stage: "arguments",
+      status: "failed",
+      message: "Argument analysis could not be completed.",
+      retryable: true
+    });
+    expect(JSON.stringify(result.current.state)).not.toMatch(
+      /raw server body|reasoning_content|secret/
     );
   });
 
+  it("rejects a validated retry patch bound to another paper", async () => {
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.retryStage).mockResolvedValueOnce({
+      ...testArgumentPatch,
+      paperId: "paper_other"
+    });
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let applied!: boolean;
+    await act(async () => {
+      applied = await result.current.retryAnalysisStage("arguments");
+    });
+
+    expect(applied).toBe(false);
+    expect(result.current.state.analysis?.paperId).toBe("paper_1");
+    expect(result.current.state.analysis?.argumentNodes).toEqual(testAnalysis.argumentNodes);
+  });
+
+  it("applies only the latest concurrent retry response", async () => {
+    const first = createDeferred<AnalysisStagePatch>();
+    const second = createDeferred<AnalysisStagePatch>();
+    const latestPatch: AnalysisStagePatch = {
+      ...testArgumentPatch,
+      argumentNodes: [
+        {
+          ...testArgumentPatch.argumentNodes[0],
+          id: "argument_latest",
+          statement: "The latest grounded argument response wins."
+        }
+      ]
+    };
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.retryStage)
+      .mockReset()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let firstRequest!: Promise<boolean>;
+    let secondRequest!: Promise<boolean>;
+    act(() => {
+      firstRequest = result.current.retryAnalysisStage("arguments");
+      secondRequest = result.current.retryAnalysisStage("arguments");
+    });
+    await act(async () => {
+      second.resolve(latestPatch);
+      await secondRequest;
+    });
+    await act(async () => {
+      first.resolve(testArgumentPatch);
+      await firstRequest;
+    });
+
+    await expect(firstRequest).resolves.toBe(false);
+    await expect(secondRequest).resolves.toBe(true);
+    expect(result.current.state.analysis?.argumentNodes).toEqual(latestPatch.argumentNodes);
+  });
+
+  it("does not start a different stage retry while one is in flight", async () => {
+    const pendingArguments = createDeferred<AnalysisStagePatch>();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze).mockResolvedValueOnce({
+      ...testAnalysis,
+      stageStatuses: testAnalysis.stageStatuses.map((status) =>
+        status.stage === "overview"
+          ? {
+              stage: "overview" as const,
+              status: "failed" as const,
+              message: "Overview failed.",
+              retryable: true
+            }
+          : status
+      )
+    });
+    vi.mocked(dependencies.analysisClient.retryStage)
+      .mockReset()
+      .mockReturnValueOnce(pendingArguments.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let argumentsRequest!: Promise<boolean>;
+    let overviewRequest!: Promise<boolean>;
+    act(() => {
+      argumentsRequest = result.current.retryAnalysisStage("arguments");
+      overviewRequest = result.current.retryAnalysisStage("overview");
+    });
+
+    await expect(overviewRequest).resolves.toBe(false);
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledOnce();
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(paperText, "arguments");
+    expect(result.current.state.retryingAnalysisStage).toBe("arguments");
+
+    await act(async () => {
+      pendingArguments.resolve(testArgumentPatch);
+      await argumentsRequest;
+    });
+
+    await expect(argumentsRequest).resolves.toBe(true);
+    expect(result.current.state.retryingAnalysisStage).toBeNull();
+    expect(result.current.state.analysis?.stageStatuses).not.toContainEqual(
+      expect.objectContaining({ status: "running" })
+    );
+    expect(result.current.state.analysis?.stageStatuses).toContainEqual({
+      stage: "overview",
+      status: "failed",
+      message: "Overview failed.",
+      retryable: true
+    });
+  });
+
+  it("cancels an obsolete retry when the bound paper text changes", async () => {
+    const pending = createDeferred<AnalysisStagePatch>();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.retryStage)
+      .mockReset()
+      .mockReturnValueOnce(pending.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await analyze(result);
+
+    let request!: Promise<boolean>;
+    act(() => {
+      request = result.current.retryAnalysisStage("arguments");
+    });
+    expect(result.current.state.retryingAnalysisStage).toBe("arguments");
+    act(() => result.current.setPaperText("replacement paper text"));
+    await act(async () => {
+      pending.resolve(testArgumentPatch);
+      await request;
+    });
+
+    await expect(request).resolves.toBe(false);
+    expect(result.current.state.analysis?.argumentNodes).toEqual(testAnalysis.argumentNodes);
+    expect(result.current.state.analysis?.stageStatuses).toContainEqual({
+      stage: "arguments",
+      status: "failed",
+      message: "Analysis retry canceled because the paper text changed.",
+      retryable: true
+    });
+    expect(result.current.state.retryingAnalysisStage).toBeNull();
+  });
+
+  it("keeps only the latest full analysis when concurrent responses resolve out of order", async () => {
+    const first = createDeferred<PaperAnalysis>();
+    const second = createDeferred<PaperAnalysis>();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze)
+      .mockReset()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    act(() => result.current.setPaperText("first paper text"));
+    let firstRequest!: Promise<void>;
+    act(() => {
+      firstRequest = result.current.analyzePaper();
+    });
+    act(() => result.current.setPaperText("second paper text"));
+    let secondRequest!: Promise<void>;
+    act(() => {
+      secondRequest = result.current.analyzePaper();
+    });
+
+    await act(async () => {
+      second.resolve(analysisForPaper("paper_2"));
+      await secondRequest;
+    });
+    await act(async () => {
+      first.resolve(testAnalysis);
+      await firstRequest;
+    });
+
+    expect(result.current.state.analysis?.paperId).toBe("paper_2");
+    expect(result.current.state.paperText).toBe("second paper text");
+  });
+
+  it("ignores an analysis response after its paper text is replaced", async () => {
+    const pending = createDeferred<PaperAnalysis>();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze).mockReset().mockReturnValueOnce(pending.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    act(() => result.current.setPaperText("first paper text"));
+    let request!: Promise<void>;
+    act(() => {
+      request = result.current.analyzePaper();
+    });
+    act(() => result.current.setPaperText("replacement paper text"));
+    await act(async () => {
+      pending.resolve(testAnalysis);
+      await request;
+    });
+
+    expect(result.current.state).toMatchObject({
+      mode: "import",
+      status: "idle",
+      paperText: "replacement paper text",
+      analysis: null
+    });
+  });
+
   it("adds an answered follow-up beneath the selected inquiry node", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
     const dependencies = createDependencies();
     const { result } = renderHook(() => usePaperWorkspace(dependencies));
     await analyze(result);
@@ -224,7 +736,6 @@ describe("usePaperWorkspace", () => {
   });
 
   it("preserves and retries a failed root inquiry", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
     const dependencies = createDependencies();
     vi.mocked(dependencies.inquiryAnswerProvider.answer)
       .mockReset()
@@ -252,7 +763,6 @@ describe("usePaperWorkspace", () => {
   });
 
   it("preserves failed follow-up context and retries beneath the same parent", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
     const dependencies = createDependencies();
     vi.mocked(dependencies.inquiryAnswerProvider.answer)
       .mockReset()
@@ -293,7 +803,6 @@ describe("usePaperWorkspace", () => {
   });
 
   it("ignores an obsolete inquiry completion that resolves out of order", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
     const dependencies = createDependencies();
     let resolveFirst!: (answer: InquiryAnswer) => void;
     let resolveSecond!: (answer: InquiryAnswer) => void;
@@ -334,11 +843,10 @@ describe("usePaperWorkspace", () => {
   });
 
   it("keeps analysis failures recoverable in import mode", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("Service unavailable", { status: 503 }))
-    );
     const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze).mockRejectedValueOnce(
+      new Error("Paper analysis is temporarily unavailable.")
+    );
     const { result } = renderHook(() => usePaperWorkspace(dependencies));
 
     await analyze(result);
@@ -346,13 +854,12 @@ describe("usePaperWorkspace", () => {
     expect(result.current.state).toMatchObject({
       mode: "import",
       status: "error",
-      paperText: "Paper source text",
-      error: "Unable to ingest paper (503)."
+      paperText,
+      error: "Paper analysis could not be completed."
     });
   });
 
   it("derives display data from canonical workspace state", async () => {
-    vi.stubGlobal("fetch", vi.fn(fetchMockForPaperAndConcepts));
     const dependencies = createDependencies();
     const { result } = renderHook(() => usePaperWorkspace(dependencies));
     await analyze(result);

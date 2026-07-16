@@ -1,87 +1,148 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MockPaperAnalysisProvider } from "@/modules/paper-analysis/mockPaperAnalysisProvider";
+import type { PaperAnalysis } from "@/modules/paper-analysis/types";
+import type { PaperStructure } from "@/modules/paper-structure/types";
 import HomePage from "./page";
 
 const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 
-function mockAnalysisRequests() {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+const paper: PaperStructure = {
+  id: "paper_1",
+  title: "Generated Paper",
+  abstract: "Study abstract",
+  sections: [
+    {
+      id: "section_1",
+      paperId: "paper_1",
+      title: "Method",
+      normalizedTitle: "method",
+      order: 0,
+      level: 1,
+      blockIds: ["block_1", "block_2"]
+    },
+    {
+      id: "section_2",
+      paperId: "paper_1",
+      title: "Results",
+      normalizedTitle: "results",
+      order: 1,
+      level: 1,
+      blockIds: ["block_3"]
+    }
+  ],
+  blocks: [
+    {
+      id: "block_1",
+      paperId: "paper_1",
+      sectionId: "section_1",
+      order: 0,
+      kind: "paragraph",
+      text: "Attention removes recurrence."
+    },
+    {
+      id: "block_2",
+      paperId: "paper_1",
+      sectionId: "section_1",
+      order: 1,
+      kind: "paragraph",
+      text: "Parallel training provides supporting evidence."
+    },
+    {
+      id: "block_3",
+      paperId: "paper_1",
+      sectionId: "section_2",
+      order: 0,
+      kind: "paragraph",
+      text: "Attention improves training."
+    }
+  ],
+  parseWarnings: [],
+  createdAt: "2026-01-01T00:00:00.000Z"
+};
+
+interface MockAnalysisRequestOptions {
+  failedArguments?: boolean;
+  reverseArgumentNodes?: boolean;
+}
+
+function enrichAnalysis(analysis: PaperAnalysis): PaperAnalysis {
+  if (analysis.overview === null) return analysis;
+  const source = analysis.overview.objective.provenance.sourceAnchors[0];
+  return {
+    ...analysis,
+    overview: {
+      ...analysis.overview,
+      methodSummary: [
+        ...analysis.overview.methodSummary,
+        {
+          id: "analysis_text_second_method",
+          text: "A second grounded method summary.",
+          provenance: {
+            sourceAnchors: [source],
+            basis: "explicit_statement",
+            confidence: 0.8
+          }
+        }
+      ]
+    },
+    concepts: analysis.concepts.map((concept) =>
+      concept.canonicalName === "Attention" ? { ...concept, aliases: ["Self-attention"] } : concept
+    )
+  };
+}
+
+function mockAnalysisRequests(options: MockAnalysisRequestOptions = {}) {
+  const provider = new MockPaperAnalysisProvider();
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
 
-    if (url === "/api/papers") {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          paper: {
-            id: "paper_1",
-            title: "Generated Paper",
-            abstract: "Study abstract",
-            sections: [
-              {
-                id: "section_1",
-                title: "Method",
-                paragraphs: [
-                  "Attention removes recurrence.",
-                  "Parallel training provides supporting evidence."
-                ],
-                sourceSpan: {
-                  sectionId: "section_1",
-                  paragraphIndex: 0,
-                  startOffset: 0,
-                  endOffset: 29
-                }
-              },
-              {
-                id: "section_2",
-                title: "Results",
-                paragraphs: ["Attention improves training."],
-                sourceSpan: {
-                  sectionId: "section_2",
-                  paragraphIndex: 0,
-                  startOffset: 0,
-                  endOffset: 28
-                }
-              }
-            ],
-            createdAt: "2026-01-01T00:00:00.000Z"
-          },
-          job: {
-            id: "job_1",
-            kind: "paper_ingestion",
-            state: "completed",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:00.000Z"
-          }
-        })
-      };
-    }
+    if (url === "/api/papers/analyze") {
+      expect(init?.method).toBe("POST");
+      const request = JSON.parse(String(init?.body)) as
+        | { mode: "full"; text: string }
+        | { mode: "stage"; stage: "overview" | "concepts" | "arguments"; text: string };
+      if (request.mode === "stage") {
+        const patch = await provider.analyzeStage(
+          { paper, originalText: request.text },
+          request.stage
+        );
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ kind: "stage", patch })
+        };
+      }
 
-    if (url === "/api/concepts/extract") {
+      let analysis = enrichAnalysis(await provider.analyze({ paper, originalText: request.text }));
+      if (options.reverseArgumentNodes) {
+        analysis = { ...analysis, argumentNodes: [...analysis.argumentNodes].reverse() };
+      }
+      if (options.failedArguments) {
+        analysis = {
+          ...analysis,
+          argumentNodes: [],
+          argumentRelations: [],
+          annotations: analysis.annotations.filter(
+            (annotation) => annotation.target.kind !== "argument"
+          ),
+          stageStatuses: analysis.stageStatuses.map((status) =>
+            status.stage === "arguments"
+              ? {
+                  stage: "arguments",
+                  status: "failed",
+                  message: "Argument output could not be grounded.",
+                  retryable: true
+                }
+              : status
+          )
+        };
+      }
       return {
         ok: true,
         status: 200,
-        json: async () => ({
-          concepts: [
-            {
-              concept: {
-                id: "concept_1",
-                name: "Attention",
-                description: "Direct token interaction.",
-                sourceSpans: [
-                  {
-                    sectionId: "section_2",
-                    paragraphIndex: 0,
-                    startOffset: 0,
-                    endOffset: 9
-                  }
-                ]
-              },
-              state: null
-            }
-          ]
-        })
+        json: async () => ({ kind: "full", analysis })
       };
     }
 
@@ -92,8 +153,8 @@ function mockAnalysisRequests() {
   return fetchMock;
 }
 
-async function renderAnalyzedPaper() {
-  const fetchMock = mockAnalysisRequests();
+async function renderAnalyzedPaper(options: MockAnalysisRequestOptions = {}) {
+  const fetchMock = mockAnalysisRequests(options);
   render(<HomePage />);
   fireEvent.click(screen.getByRole("button", { name: "Load sample paper" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze paper" }));
@@ -118,6 +179,11 @@ describe("HomePage", () => {
     expect(screen.getByRole("button", { name: "Analyze paper" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Load sample paper" })).toBeEnabled();
     expect(screen.getByText("Understand the paper. Capture how you learned it.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "If this PaperLadder instance uses DeepSeek, submitting sends the pasted paper text to DeepSeek for analysis. API credentials remain on the server."
+      )
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: "PDF support coming soon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "arXiv support coming soon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "DOI support coming soon" })).toBeDisabled();
@@ -134,22 +200,20 @@ describe("HomePage", () => {
     expect(screen.getByRole("navigation", { name: "Paper navigation" })).toBeTruthy();
     expect(screen.getByRole("article", { name: "Paper reader" })).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Paper analysis" })).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("mock · deterministic-fixture-v1")).toBeVisible();
   });
 
   it("shows the automatic overview before any inquiry with accessible analysis tabs", async () => {
     await renderAnalyzedPaper();
 
+    expect(screen.getByText("What problem does the paper address in Method?")).toBeTruthy();
     expect(
       screen.getByText(
-        "Can attention replace recurrence while improving sequence-model quality and parallelism?"
+        "The paper's primary contribution is introduced by: Attention removes recurrence."
       )
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "The paper presents an attention-based sequence architecture without recurrent layers."
-      )
-    ).toBeTruthy();
+    expect(screen.getByText("A second grounded method summary.")).toBeVisible();
     expect(screen.getByRole("tablist", { name: "Analysis views" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
@@ -189,18 +253,23 @@ describe("HomePage", () => {
     expect(screen.getByRole("tab", { name: "Interactions" })).toHaveFocus();
   });
 
-  it("expands the argument outline without inquiry and keeps source and inquiry actions explicit", async () => {
+  it("renders the flat argument outline without inquiry and keeps source and inquiry actions explicit", async () => {
     await renderAnalyzedPaper();
     fireEvent.click(screen.getByRole("tab", { name: "Arguments" }));
 
     const panel = screen.getByRole("tabpanel", { name: "Arguments" });
-    expect(panel.querySelectorAll("ul")).toHaveLength(1);
-    fireEvent.click(within(panel).getByRole("button", { name: "Expand Central claim" }));
-    expect(panel.querySelectorAll("ul")).toHaveLength(2);
-    expect(within(panel).getByText("Supporting evidence")).toBeTruthy();
+    expect(panel.querySelectorAll(".argument-node")).toHaveLength(2);
+    expect(within(panel).getByRole("heading", { name: "Evidence" })).toBeTruthy();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: /Show relations for Evidence \(argument_/ })
+    );
+    expect(within(panel).getByRole("button", { name: "Evidence SUPPORTS Claim" })).toBeVisible();
+    expect(within(panel).getByText("The cited evidence supports the central claim.")).toBeVisible();
     expect(screen.queryByText("Inquiry")).toBeNull();
 
-    const centralClaim = within(panel).getByText("Central claim").closest(".argument-node-card");
+    const centralClaim = within(panel)
+      .getByRole("heading", { name: "Claim" })
+      .closest(".argument-node-card");
     expect(centralClaim).not.toBeNull();
     fireEvent.click(
       within(centralClaim as HTMLElement).getByRole("button", { name: "View in paper" })
@@ -212,12 +281,25 @@ describe("HomePage", () => {
     expect(await screen.findByText("Inquiry")).toBeTruthy();
   });
 
+  it("renders reversed provider arguments in canonical document order", async () => {
+    await renderAnalyzedPaper({ reverseArgumentNodes: true });
+    fireEvent.click(screen.getByRole("tab", { name: "Arguments" }));
+
+    const panel = screen.getByRole("tabpanel", { name: "Arguments" });
+    expect(
+      [...panel.querySelectorAll(".argument-node-card > p")].map((item) => item.textContent)
+    ).toEqual(["Attention removes recurrence.", "Parallel training provides supporting evidence."]);
+  });
+
   it("starts argument relation inquiries only from the explicit relation action", async () => {
     await renderAnalyzedPaper();
     fireEvent.click(screen.getByRole("tab", { name: "Arguments" }));
-    fireEvent.click(screen.getByRole("button", { name: "Expand Central claim" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Explain relation" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Show relations for Evidence \(argument_/ })
+    );
+    expect(screen.queryByText("Inquiry")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Evidence SUPPORTS Claim" }));
     expect(await screen.findByText("Inquiry")).toBeTruthy();
   });
 
@@ -226,14 +308,52 @@ describe("HomePage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Concepts" }));
 
     const panel = screen.getByRole("tabpanel", { name: "Concepts" });
-    for (const category of ["Core", "Methods", "Mathematical", "Experiments & metrics"]) {
+    for (const category of [
+      "Core concepts",
+      "Methods",
+      "Mathematical concepts",
+      "Metrics",
+      "Datasets",
+      "Experimental concepts",
+      "Other"
+    ]) {
       expect(within(panel).getByRole("heading", { name: category })).toBeTruthy();
     }
-    expect(within(panel).getByText("Direct token interaction.")).toBeTruthy();
+    expect(
+      within(panel).getByText("A paper-specific mechanism discussed in the supplied source.")
+    ).toBeTruthy();
     expect(within(panel).getByText("Results")).toBeTruthy();
     expect(within(panel).getByText("High importance")).toBeTruthy();
+    expect(within(panel).getByText("Self-attention")).toBeTruthy();
+    expect(within(panel).getByText("Model inference")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Explore Attention" }));
     expect(await screen.findByText("Inquiry")).toBeTruthy();
+  });
+
+  it("keeps successful analysis usable and retries only a failed retryable stage", async () => {
+    const fetchMock = mockAnalysisRequests({ failedArguments: true });
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Load sample paper" }));
+    const paperText = (screen.getByLabelText("Paste paper text") as HTMLTextAreaElement).value;
+    fireEvent.click(screen.getByRole("button", { name: "Analyze paper" }));
+
+    expect(await screen.findByText("A second grounded method summary.")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Concepts" }));
+    expect(
+      screen.getByText("A paper-specific mechanism discussed in the supplied source.")
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Arguments" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Argument output could not be grounded.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry Arguments" }));
+
+    expect(await screen.findByRole("heading", { name: "Claim" })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const requests = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(requests).toEqual([
+      { mode: "full", text: paperText },
+      { mode: "stage", text: paperText, stage: "arguments" }
+    ]);
   });
 
   it("opens knowledge capture modally, focuses its title, and closes on native cancel", async () => {
@@ -352,7 +472,7 @@ describe("HomePage", () => {
   it("navigates sections and selects an annotation in analysis without opening an inquiry", async () => {
     await renderAnalyzedPaper();
 
-    fireEvent.click(screen.getByRole("button", { name: /Results.*1 concepts.*1 claim/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Results.*1 concepts.*0 claims/i }));
     expect(screen.getByRole("button", { name: /Results/i })).toHaveAttribute(
       "aria-current",
       "location"
@@ -376,7 +496,7 @@ describe("HomePage", () => {
 
     expect(screen.getByRole("tab", { name: "Arguments" })).toHaveAttribute("aria-selected", "true");
     expect(
-      screen.getByRole("heading", { name: "Central claim" }).closest(".analysis-card")
+      screen.getByRole("heading", { name: "Claim" }).closest(".analysis-card")
     ).toHaveAttribute("data-selected", "true");
   });
 

@@ -12,13 +12,13 @@ export class MockTutorAgent implements TutorAgent {
         id: makeId("concept"),
         name: "Softmax",
         description: "A function that turns raw scores into a probability distribution.",
-        sourceSpans: []
+        sourceAnchors: []
       },
       {
         id: makeId("concept"),
         name: "Vector Representation",
         description: "A numeric encoding that lets models compare objects mathematically.",
-        sourceSpans: []
+        sourceAnchors: []
       }
     ];
 

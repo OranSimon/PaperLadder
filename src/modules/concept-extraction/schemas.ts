@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { sourceSpanSchema } from "@/modules/paper-structure/schemas";
+import { sourceAnchorSchema } from "@/modules/paper-structure/schemas";
 
 export const conceptSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().min(1),
-  sourceSpans: z.array(sourceSpanSchema)
+  sourceAnchors: z.array(sourceAnchorSchema)
 });
 
 export const conceptRelationTypeSchema = z.enum([

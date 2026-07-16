@@ -1,11 +1,22 @@
 import type { PaperStructure } from "@/modules/paper-structure/types";
+import { syntheticPaperText } from "@/modules/paper-analysis/__fixtures__/syntheticPaper";
+import { PaperAnalysisError } from "@/modules/paper-analysis/errors";
+import { MockPaperAnalysisProvider } from "@/modules/paper-analysis/mockPaperAnalysisProvider";
+import type { PaperAnalysisProvider } from "@/modules/paper-analysis/service";
+import type { PaperAnalysis, PaperAnalysisInput } from "@/modules/paper-analysis/types";
+import { LLMProviderError } from "@/modules/llm/errors";
+import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
+import type { PaperIngestionService } from "@/modules/paper-ingestion/types";
 import { ValidationError } from "@/modules/shared/errors";
+import { createPaperAnalysisProvider } from "@/server/analysisComposition";
 import { repositories, resetRepositories } from "@/server/repositories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { analyzePaperText } from "../analyzePaperText";
 import { explainUnfamiliarConcept } from "../explainUnfamiliarConcept";
 import { extractConceptsForPaper } from "../extractConceptsForPaper";
 import { generateReviewCards } from "../generateReviewCards";
 import { ingestPaperText } from "../ingestPaperText";
+import { retryPaperAnalysisStage } from "../retryPaperAnalysisStage";
 import { updateUserConceptFamiliarity } from "../updateUserConceptFamiliarity";
 
 describe("server use-cases", () => {
@@ -20,6 +31,7 @@ describe("server use-cases", () => {
     sectionTitle: string;
     paragraphs: string[];
   }): PaperStructure {
+    const blockIds = input.paragraphs.map((_, index) => `${input.sectionId}_block_${index}`);
     return {
       id: input.id,
       title: input.title,
@@ -27,16 +39,23 @@ describe("server use-cases", () => {
       sections: [
         {
           id: input.sectionId,
+          paperId: input.id,
           title: input.sectionTitle,
-          paragraphs: input.paragraphs,
-          sourceSpan: {
-            sectionId: input.sectionId,
-            paragraphIndex: 0,
-            startOffset: 0,
-            endOffset: input.paragraphs[0]?.length ?? 0
-          }
+          normalizedTitle: input.sectionTitle.toLocaleLowerCase(),
+          order: 0,
+          level: 1,
+          blockIds
         }
       ],
+      blocks: input.paragraphs.map((text, index) => ({
+        id: blockIds[index],
+        paperId: input.id,
+        sectionId: input.sectionId,
+        order: index,
+        kind: "paragraph",
+        text
+      })),
+      parseWarnings: [],
       createdAt: new Date().toISOString()
     };
   }
@@ -80,7 +99,7 @@ describe("server use-cases", () => {
         id: conceptId,
         name: "Attention",
         description: "A mechanism for weighting context.",
-        sourceSpans: []
+        sourceAnchors: []
       }
     });
 
@@ -309,5 +328,327 @@ describe("server use-cases", () => {
         state: "seen"
       })
     ).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+async function makeAnalysisFixture(): Promise<{
+  analysis: PaperAnalysis;
+  input: PaperAnalysisInput;
+}> {
+  const paper = await new RawTextIngestionService().ingest({
+    kind: "raw_text",
+    text: syntheticPaperText
+  });
+  const input = { paper, originalText: syntheticPaperText };
+  return {
+    analysis: await new MockPaperAnalysisProvider().analyze(input),
+    input
+  };
+}
+
+describe("paper analysis server composition", () => {
+  it.each([
+    ["test default", { NODE_ENV: "test" }],
+    ["explicit production mock", { NODE_ENV: "production", PAPERLADDER_LLM_PROVIDER: "mock" }]
+  ] as const)("uses deterministic mock mode without network access for %s", async (_label, env) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("network forbidden"));
+    const composition = createPaperAnalysisProvider({ env });
+    const { input } = await makeAnalysisFixture();
+
+    expect(composition.providerName).toBe("mock");
+    expect(composition.provider).toBeInstanceOf(MockPaperAnalysisProvider);
+    await expect(composition.provider.analyze(input)).resolves.toMatchObject({
+      paperId: input.paper.id,
+      metadata: { provider: "mock" }
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("fails closed when production selects DeepSeek without an API key", () => {
+    expect(() =>
+      createPaperAnalysisProvider({
+        env: {
+          NODE_ENV: "production",
+          PAPERLADDER_LLM_PROVIDER: "deepseek"
+        }
+      })
+    ).toThrowError(
+      expect.objectContaining({
+        code: "MISSING_PROVIDER_CONFIGURATION",
+        retryable: false
+      })
+    );
+  });
+
+  it("requires an explicit supported production provider", () => {
+    expect(() => createPaperAnalysisProvider({ env: { NODE_ENV: "production" } })).toThrowError(
+      expect.objectContaining({ code: "MISSING_PROVIDER_CONFIGURATION" })
+    );
+  });
+
+  it("never falls back to mock after a configured DeepSeek provider fails", async () => {
+    const transport = vi.fn(
+      async () =>
+        new Response("unauthorized", { status: 401, headers: { "Content-Type": "text/plain" } })
+    );
+    const composition = createPaperAnalysisProvider({
+      env: {
+        NODE_ENV: "production",
+        PAPERLADDER_LLM_PROVIDER: "deepseek",
+        DEEPSEEK_API_KEY: "fake-server-key"
+      },
+      transport
+    });
+    const { input } = await makeAnalysisFixture();
+
+    expect(composition.providerName).toBe("deepseek");
+    expect(composition.provider).not.toBeInstanceOf(MockPaperAnalysisProvider);
+    await expect(composition.provider.analyze(input)).rejects.toMatchObject({
+      code: "ALL_STAGES_FAILED"
+    });
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("grounded paper analysis use-cases", () => {
+  it("ingests before invoking full analysis and returns a useful partial result unchanged", async () => {
+    const { analysis } = await makeAnalysisFixture();
+    const events: string[] = [];
+    const ingestionService: PaperIngestionService = {
+      ingest: vi.fn(async () => {
+        events.push("ingest");
+        return analysis.document;
+      })
+    };
+    const analysisProvider: PaperAnalysisProvider = {
+      analyze: vi.fn(async () => {
+        events.push("analyze");
+        return {
+          ...analysis,
+          argumentNodes: [],
+          argumentRelations: [],
+          stageStatuses: analysis.stageStatuses.map((status) =>
+            status.stage === "arguments"
+              ? { stage: "arguments" as const, status: "failed" as const, retryable: true }
+              : status
+          )
+        };
+      }),
+      analyzeStage: vi.fn()
+    };
+
+    const result = await analyzePaperText(
+      { mode: "full", text: syntheticPaperText },
+      { ingestionService, analysisProvider }
+    );
+
+    expect(events).toEqual(["ingest", "analyze"]);
+    expect(ingestionService.ingest).toHaveBeenCalledWith({
+      kind: "raw_text",
+      text: syntheticPaperText
+    });
+    expect(analysisProvider.analyze).toHaveBeenCalledWith({
+      paper: analysis.document,
+      originalText: syntheticPaperText
+    });
+    expect(analysisProvider.analyzeStage).not.toHaveBeenCalled();
+    expect(result.stageStatuses).toContainEqual(
+      expect.objectContaining({ stage: "arguments", status: "failed" })
+    );
+  });
+
+  it("ingests before invoking only the requested retry stage", async () => {
+    const { analysis, input } = await makeAnalysisFixture();
+    const patch = await new MockPaperAnalysisProvider().analyzeStage(input, "arguments");
+    const events: string[] = [];
+    const ingestionService: PaperIngestionService = {
+      ingest: vi.fn(async () => {
+        events.push("ingest");
+        return analysis.document;
+      })
+    };
+    const analysisProvider: PaperAnalysisProvider = {
+      analyze: vi.fn(),
+      analyzeStage: vi.fn(async () => {
+        events.push("analyzeStage");
+        return patch;
+      })
+    };
+
+    const result = await retryPaperAnalysisStage(
+      { mode: "stage", text: syntheticPaperText, stage: "arguments" },
+      { ingestionService, analysisProvider }
+    );
+
+    expect(events).toEqual(["ingest", "analyzeStage"]);
+    expect(analysisProvider.analyze).not.toHaveBeenCalled();
+    expect(analysisProvider.analyzeStage).toHaveBeenCalledWith(
+      { paper: analysis.document, originalText: syntheticPaperText },
+      "arguments"
+    );
+    expect(result).toEqual(patch);
+  });
+
+  it("rejects too-short input before ingestion", async () => {
+    const ingestionService = { ingest: vi.fn() };
+    const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
+
+    await expect(
+      analyzePaperText({ mode: "full", text: "short" }, { ingestionService, analysisProvider })
+    ).rejects.toMatchObject({ code: "PAPER_TOO_SHORT", retryable: false });
+    expect(ingestionService.ingest).not.toHaveBeenCalled();
+    expect(analysisProvider.analyze).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized input before ingestion or provider access", async () => {
+    const ingestionService = { ingest: vi.fn() };
+    const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
+
+    await expect(
+      retryPaperAnalysisStage(
+        { mode: "stage", text: "x".repeat(800_001), stage: "overview" },
+        { ingestionService, analysisProvider }
+      )
+    ).rejects.toMatchObject({ code: "PAPER_TOO_LARGE", retryable: false });
+    expect(ingestionService.ingest).not.toHaveBeenCalled();
+    expect(analysisProvider.analyzeStage).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized default-wired input before loading provider configuration", async () => {
+    vi.stubEnv("PAPERLADDER_LLM_PROVIDER", "deepseek");
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+
+    try {
+      await expect(
+        analyzePaperText({ mode: "full", text: "x".repeat(800_001) })
+      ).rejects.toMatchObject({ code: "PAPER_TOO_LARGE", retryable: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("maps ingestion failures to a safe structure error", async () => {
+    const ingestionService = {
+      ingest: vi.fn(async () => {
+        throw new Error("private paper marker");
+      })
+    };
+    const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
+
+    const error = await analyzePaperText(
+      { mode: "full", text: syntheticPaperText },
+      { ingestionService, analysisProvider }
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: "STRUCTURE_FAILURE",
+      retryable: false,
+      message: "The paper could not be structured for analysis."
+    });
+    if (!(error instanceof PaperAnalysisError)) throw new Error("Expected PaperAnalysisError");
+    expect(error.message).not.toContain("private paper marker");
+    expect(analysisProvider.analyze).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["AUTHENTICATION", "PROVIDER_AUTHENTICATION", false],
+    ["RATE_LIMIT", "PROVIDER_RATE_LIMIT", true],
+    ["TIMEOUT", "PROVIDER_TIMEOUT", true],
+    ["UPSTREAM", "PROVIDER_UPSTREAM", true],
+    ["EMPTY_CONTENT", "EMPTY_MODEL_RESPONSE", true],
+    ["MALFORMED_JSON", "MALFORMED_JSON", false],
+    ["SCHEMA_VALIDATION", "SCHEMA_VALIDATION", false]
+  ] as const)("maps %s provider errors to %s", async (llmCode, analysisCode, retryable) => {
+    const { analysis } = await makeAnalysisFixture();
+    const ingestionService = { ingest: vi.fn(async () => analysis.document) };
+    const analysisProvider = {
+      analyze: vi.fn(async () => {
+        throw new LLMProviderError(llmCode, "private raw provider reason", retryable);
+      }),
+      analyzeStage: vi.fn()
+    };
+
+    const error = await analyzePaperText(
+      { mode: "full", text: syntheticPaperText },
+      { ingestionService, analysisProvider }
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PaperAnalysisError);
+    expect(error).toMatchObject({ code: analysisCode, retryable });
+    if (!(error instanceof PaperAnalysisError)) throw new Error("Expected PaperAnalysisError");
+    expect(error.message).not.toContain("private raw provider reason");
+  });
+
+  it("preserves safe typed analysis errors from the provider", async () => {
+    const { analysis } = await makeAnalysisFixture();
+    const expected = new PaperAnalysisError(
+      "GROUNDING_VALIDATION",
+      "The concepts response failed grounding validation after one repair.",
+      { stage: "concepts", retryable: false }
+    );
+    const ingestionService = { ingest: vi.fn(async () => analysis.document) };
+    const analysisProvider = {
+      analyze: vi.fn(async () => {
+        throw expected;
+      }),
+      analyzeStage: vi.fn()
+    };
+
+    await expect(
+      analyzePaperText(
+        { mode: "full", text: syntheticPaperText },
+        { ingestionService, analysisProvider }
+      )
+    ).rejects.toBe(expected);
+  });
+
+  it("rejects full results and stage patches for a different deterministic paper", async () => {
+    const { analysis, input } = await makeAnalysisFixture();
+    const patch = await new MockPaperAnalysisProvider().analyzeStage(input, "concepts");
+    const ingestionService = { ingest: vi.fn(async () => analysis.document) };
+    const mismatchedProvider: PaperAnalysisProvider = {
+      analyze: vi.fn(async () => ({ ...analysis, paperId: "paper_foreign" })),
+      analyzeStage: vi.fn(async () => ({ ...patch, paperId: "paper_foreign" }))
+    };
+
+    await expect(
+      analyzePaperText(
+        { mode: "full", text: syntheticPaperText },
+        { ingestionService, analysisProvider: mismatchedProvider }
+      )
+    ).rejects.toMatchObject({ code: "PROVIDER_UPSTREAM" });
+    await expect(
+      retryPaperAnalysisStage(
+        { mode: "stage", text: syntheticPaperText, stage: "concepts" },
+        { ingestionService, analysisProvider: mismatchedProvider }
+      )
+    ).rejects.toMatchObject({ code: "PROVIDER_UPSTREAM" });
+  });
+
+  it("rejects a stage patch whose nested status names a different stage", async () => {
+    const { analysis, input } = await makeAnalysisFixture();
+    const patch = await new MockPaperAnalysisProvider().analyzeStage(input, "arguments");
+    const ingestionService = { ingest: vi.fn(async () => analysis.document) };
+    const analysisProvider: PaperAnalysisProvider = {
+      analyze: vi.fn(),
+      analyzeStage: vi.fn(async () => ({
+        ...patch,
+        status: { ...patch.status, stage: "concepts" }
+      })) as never
+    };
+
+    const error = await retryPaperAnalysisStage(
+      { mode: "stage", text: syntheticPaperText, stage: "arguments" },
+      { ingestionService, analysisProvider }
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: "PROVIDER_UPSTREAM",
+      message: "The analysis provider returned a patch for a different paper or stage.",
+      retryable: false
+    });
   });
 });

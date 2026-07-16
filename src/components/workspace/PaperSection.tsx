@@ -1,16 +1,12 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { AnalysisTab } from "@/features/paper-workspace/workspaceTypes";
 import { createSourceAnchor } from "@/features/paper-workspace/workspaceTransitions";
-import type {
-  AnalyzedPaperSection,
-  AnnotationType,
-  PaperAnnotation,
-  SourceAnchor
-} from "@/modules/paper-analysis/types";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
+import type { AnnotationType, PaperAnnotation, SourceAnchor } from "@/modules/paper-analysis/types";
 
 interface PaperSectionProps {
   paperId: string;
-  section: AnalyzedPaperSection;
+  section: PaperSectionViewModel;
   annotations: PaperAnnotation[];
   annotationVisibility: Record<AnnotationType, boolean>;
   focusedSource: SourceAnchor | null;
@@ -36,19 +32,31 @@ const annotationPriority: Record<AnnotationType, number> = {
   concept: 1
 };
 
+function sortBlockMarkers(left: PaperAnnotation, right: PaperAnnotation): number {
+  return (
+    annotationPriority[right.type] - annotationPriority[left.type] ||
+    left.id.localeCompare(right.id)
+  );
+}
+
 function resolveAnnotation(
   annotation: PaperAnnotation,
   blockText: string
 ): ResolvedAnnotation | null {
   const explicitStart = annotation.source.startOffset;
   const explicitEnd = annotation.source.endOffset;
-  const start =
-    explicitStart === undefined ? blockText.indexOf(annotation.source.quote) : explicitStart;
-  const end =
-    explicitEnd === undefined && start >= 0 ? start + annotation.source.quote.length : explicitEnd;
+  const selectedText = annotation.source.selectedText;
 
-  if (start < 0 || end === undefined || end <= start || start >= blockText.length) return null;
-  return { annotation, start: Math.max(0, start), end: Math.min(blockText.length, end) };
+  if (explicitStart === undefined || explicitEnd === undefined || selectedText === undefined) {
+    return null;
+  }
+  if (!Number.isInteger(explicitStart) || !Number.isInteger(explicitEnd)) return null;
+  if (explicitStart < 0 || explicitStart >= explicitEnd || explicitEnd > blockText.length) {
+    return null;
+  }
+  if (blockText.slice(explicitStart, explicitEnd) !== selectedText) return null;
+
+  return { annotation, start: explicitStart, end: explicitEnd };
 }
 
 function segmentText(blockText: string, annotations: PaperAnnotation[]): TextSegment[] {
@@ -116,6 +124,9 @@ export function PaperSection({
             annotation.source.blockId === block.id &&
             annotationVisibility[annotation.type]
         );
+        const blockMarkers = blockAnnotations
+          .filter((annotation) => resolveAnnotation(annotation, block.text) === null)
+          .sort(sortBlockMarkers);
         const fullBlockAnchor = () =>
           createSourceAnchor({
             paperId,
@@ -180,6 +191,28 @@ export function PaperSection({
             >
               {content}
             </p>
+            {blockMarkers.length === 0 ? null : (
+              <div className="paper-source-markers" aria-label="Block sources">
+                {blockMarkers.map((annotation) => (
+                  <button
+                    key={annotation.id}
+                    type="button"
+                    className={`paper-source-marker paper-source-marker-${annotation.type}`}
+                    aria-label={`View ${annotation.type} source for ${annotation.label} (${annotation.id})`}
+                    title={annotation.label}
+                    onClick={() =>
+                      selectAnalysisItem(
+                        annotation.target.itemId,
+                        analysisTabFor(annotation.target.kind),
+                        annotation.source
+                      )
+                    }
+                  >
+                    {annotation.type} source
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               className="ask-passage-button"

@@ -4,4 +4,7 @@ coverage/
 dist/
 build/
 tsconfig.tsbuildinfo
+.paperladder-eval/
 .superpowers/
+.env.local
+/docs/superpowers/

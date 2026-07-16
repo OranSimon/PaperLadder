@@ -1,21 +1,21 @@
-import type { AnalyzedPaperSection, SourceAnchor } from "@/modules/paper-analysis/types";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
+import type { SourceAnchor } from "@/modules/paper-analysis/types";
 
 interface PaperNavigationProps {
   paperId: string;
-  sections: AnalyzedPaperSection[];
+  sections: PaperSectionViewModel[];
   activeSectionId: string | null;
   focusSource(source: SourceAnchor): void;
 }
 
-function sectionAnchor(paperId: string, section: AnalyzedPaperSection): SourceAnchor | null {
+function sectionAnchor(paperId: string, section: PaperSectionViewModel): SourceAnchor | null {
   const block = section.blocks[0];
   if (block === undefined) return null;
 
   return {
     paperId,
     sectionId: section.id,
-    blockId: block.id,
-    quote: block.text
+    blockId: block.id
   };
 }
 
@@ -25,7 +25,7 @@ export function PaperNavigation({
   activeSectionId,
   focusSource
 }: PaperNavigationProps) {
-  const focusSection = (section: AnalyzedPaperSection | undefined) => {
+  const focusSection = (section: PaperSectionViewModel | undefined) => {
     if (section === undefined) return;
     const source = sectionAnchor(paperId, section);
     if (source !== null) focusSource(source);

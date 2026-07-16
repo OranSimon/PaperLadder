@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { StartInquiryInput } from "@/features/paper-workspace/usePaperWorkspace";
 import { createSourceAnchor } from "@/features/paper-workspace/workspaceTransitions";
 import type { AnalysisTab } from "@/features/paper-workspace/workspaceTypes";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
 import type { AnnotationType, PaperAnalysis, SourceAnchor } from "@/modules/paper-analysis/types";
 import { AnnotationControls } from "./AnnotationControls";
 import { PaperSection } from "./PaperSection";
@@ -11,6 +12,7 @@ import { SelectionActionMenu } from "./SelectionActionMenu";
 
 interface PaperReaderProps {
   analysis: PaperAnalysis;
+  sections: PaperSectionViewModel[];
   annotationVisibility: Record<AnnotationType, boolean>;
   focusedSource: SourceAnchor | null;
   toggleAnnotation(type: AnnotationType): void;
@@ -56,6 +58,7 @@ function anchorFromSelection(): SourceAnchor | null {
 
 export function PaperReader({
   analysis,
+  sections,
   annotationVisibility,
   focusedSource,
   toggleAnnotation,
@@ -78,11 +81,6 @@ export function PaperReader({
         <div>
           <p className="region-label">Reader</p>
           <h1>{analysis.document.title}</h1>
-          <p className="paper-metadata">
-            {[analysis.document.authors.join(", "), analysis.document.venue, analysis.document.year]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
         </div>
         <AnnotationControls visibility={annotationVisibility} toggleAnnotation={toggleAnnotation} />
       </div>
@@ -95,7 +93,7 @@ export function PaperReader({
         />
       )}
 
-      {analysis.document.sections.map((section) => (
+      {sections.map((section) => (
         <PaperSection
           key={section.id}
           paperId={analysis.paperId}

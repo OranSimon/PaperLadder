@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:live:deepseek": "RUN_LIVE_DEEPSEEK_TESTS=1 node --env-file=.env.local ./node_modules/vitest/vitest.mjs run src/server/__tests__/deepSeekAnalysis.live.test.ts",
     "test:watch": "vitest",
+    "eval:analysis": "node scripts/evaluate-paper-analysis.mjs",
     "format": "prettier --write ."
   },
   "dependencies": {

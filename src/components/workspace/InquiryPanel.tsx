@@ -6,13 +6,14 @@ import type {
   WorkspaceState
 } from "@/features/paper-workspace/workspaceTypes";
 import type { InquiryType, KnowledgeCandidate, LearningInquiry } from "@/modules/inquiry/types";
-import type { AnalyzedPaperSection, SourceAnchor } from "@/modules/paper-analysis/types";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
+import type { SourceAnchor } from "@/modules/paper-analysis/types";
 import { InquiryTree } from "./InquiryTree";
 import { SaveKnowledgeDialog } from "./SaveKnowledgeDialog";
 
 interface InquiryPanelProps {
   inquiry: LearningInquiry;
-  sections: AnalyzedPaperSection[];
+  sections: PaperSectionViewModel[];
   closeInquiry: () => void;
   focusSource: (source: SourceAnchor) => void;
   submitFollowUp: (
@@ -89,7 +90,7 @@ export function InquiryPanel({
       <p className="region-label">Inquiry</p>
       <div className="inquiry-source-summary">
         <p className="inquiry-source-section">{sectionTitle}</p>
-        <q>{inquiry.source.quote}</q>
+        <q>{inquiry.source.selectedText ?? "Source passage"}</q>
       </div>
 
       {status === "error" && error !== null ? (

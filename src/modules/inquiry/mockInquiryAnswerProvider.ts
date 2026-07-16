@@ -76,9 +76,9 @@ export class MockInquiryAnswerProvider implements InquiryAnswerProvider {
     const followUpQuestion = copy.followUp;
 
     return inquiryAnswerSchema.parse({
-      summary: `${copy.lens}. The source states: ${input.source.quote}`,
+      summary: `${copy.lens}. The source states: ${input.source.selectedText ?? "the selected block"}`,
       reasoningChain: [
-        `Start with the cited source: ${input.source.quote}`,
+        `Start with the cited source: ${input.source.selectedText ?? "the selected block"}`,
         `${copy.lens}.`,
         `Apply that reasoning to the question: ${input.question}`
       ],

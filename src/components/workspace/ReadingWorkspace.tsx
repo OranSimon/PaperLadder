@@ -1,4 +1,5 @@
 import type { UsePaperWorkspaceResult } from "@/features/paper-workspace/usePaperWorkspace";
+import { createPaperSectionViewModels } from "@/features/paper-workspace/workspaceViewModels";
 import { AnalysisSidebar } from "./AnalysisSidebar";
 import { PaperNavigation } from "./PaperNavigation";
 import { PaperReader } from "./PaperReader";
@@ -12,20 +13,22 @@ export function ReadingWorkspace({ workspace }: ReadingWorkspaceProps) {
   const analysis = workspace.state.analysis;
   if (analysis === null) return null;
   const title = analysis.document.title;
+  const sections = createPaperSectionViewModels(analysis);
 
   return (
     <main className="workspace-shell">
-      <WorkspaceHeader title={title} status={workspace.state.status} />
+      <WorkspaceHeader title={title} status={workspace.state.status} metadata={analysis.metadata} />
       <div className="reading-workspace">
         <PaperNavigation
           paperId={analysis.paperId}
-          sections={analysis.document.sections}
+          sections={sections}
           activeSectionId={workspace.state.activeSectionId}
           focusSource={workspace.focusSource}
         />
 
         <PaperReader
           analysis={analysis}
+          sections={sections}
           annotationVisibility={workspace.state.annotationVisibility}
           focusedSource={workspace.state.selectedSourceAnchor}
           toggleAnnotation={workspace.toggleAnnotation}
@@ -35,6 +38,7 @@ export function ReadingWorkspace({ workspace }: ReadingWorkspaceProps) {
 
         <AnalysisSidebar
           analysis={analysis}
+          sections={sections}
           sidebarMode={workspace.state.sidebarMode}
           activeInquiry={workspace.activeInquiry}
           activeTab={workspace.state.activeTab}
@@ -53,6 +57,8 @@ export function ReadingWorkspace({ workspace }: ReadingWorkspaceProps) {
           pendingInquiry={workspace.state.pendingInquiry}
           retryInquiry={workspace.retryInquiry}
           saveKnowledge={workspace.saveKnowledge}
+          retryingAnalysisStage={workspace.state.retryingAnalysisStage}
+          retryAnalysisStage={workspace.retryAnalysisStage}
         />
       </div>
     </main>

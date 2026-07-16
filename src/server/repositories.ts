@@ -1,6 +1,6 @@
 import { MockConceptExtractor } from "@/modules/concept-extraction/mockConceptExtractor";
 import { InMemoryConceptGraphRepository } from "@/modules/concept-graph/inMemoryConceptGraphRepository";
-import { MockRawTextIngestionService } from "@/modules/paper-ingestion/mockRawTextIngestionService";
+import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
 import { InMemoryProcessingJobRepository } from "@/modules/processing-jobs/inMemoryProcessingJobRepository";
 import { MockReviewGenerator } from "@/modules/review-system/mockReviewGenerator";
 import { MockTutorAgent } from "@/modules/tutor-agent/mockTutorAgent";
@@ -8,7 +8,7 @@ import { InMemoryUserKnowledgeRepository } from "@/modules/user-knowledge/inMemo
 
 function createRepositories() {
   return {
-    ingestionService: new MockRawTextIngestionService(),
+    ingestionService: new RawTextIngestionService(),
     conceptExtractor: new MockConceptExtractor(),
     conceptGraph: new InMemoryConceptGraphRepository(),
     userKnowledge: new InMemoryUserKnowledgeRepository(),

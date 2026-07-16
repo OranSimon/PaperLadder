@@ -4,7 +4,13 @@ import type {
   KnowledgeCandidate,
   LearningInquiry
 } from "@/modules/inquiry/types";
-import type { AnnotationType, PaperAnalysis, SourceAnchor } from "@/modules/paper-analysis/types";
+import type {
+  AnalysisStagePatch,
+  AnnotationType,
+  PaperAnalysis,
+  RetryableAnalysisStage,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
 
 export type AnalysisTab = "overview" | "arguments" | "concepts" | "interactions";
 export type SidebarMode = "analysis" | "inquiry";
@@ -22,6 +28,7 @@ export interface WorkspaceState {
   status: "idle" | "analyzing" | "answering" | "ready" | "error";
   paperText: string;
   analysis: PaperAnalysis | null;
+  retryingAnalysisStage: RetryableAnalysisStage | null;
   activeSectionId: string | null;
   activeTab: AnalysisTab;
   annotationVisibility: Record<AnnotationType, boolean>;
@@ -40,6 +47,13 @@ export type WorkspaceAction =
   | { type: "analysisStarted" }
   | { type: "analysisSucceeded"; analysis: PaperAnalysis }
   | { type: "analysisFailed"; message: string }
+  | { type: "analysisStageRetryStarted"; stage: RetryableAnalysisStage }
+  | { type: "analysisStageRetrySucceeded"; patch: AnalysisStagePatch }
+  | {
+      type: "analysisStageRetryFailed";
+      stage: RetryableAnalysisStage;
+      message: string;
+    }
   | { type: "tabSelected"; tab: AnalysisTab }
   | { type: "annotationToggled"; annotationType: AnnotationType }
   | {

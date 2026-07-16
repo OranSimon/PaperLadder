@@ -5,12 +5,17 @@ describe("concept graph", () => {
   it("stores child concepts under a parent concept", async () => {
     const graph = new InMemoryConceptGraphRepository();
     await graph.addConcepts([
-      { id: "concept_parent", name: "Attention", description: "Token weighting.", sourceSpans: [] },
+      {
+        id: "concept_parent",
+        name: "Attention",
+        description: "Token weighting.",
+        sourceAnchors: []
+      },
       {
         id: "concept_child",
         name: "Softmax",
         description: "Normalized exponential.",
-        sourceSpans: []
+        sourceAnchors: []
       }
     ]);
     await graph.addRelations([

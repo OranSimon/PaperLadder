@@ -2,6 +2,7 @@
 
 import { useRef, type KeyboardEvent } from "react";
 import type { StartInquiryInput } from "@/features/paper-workspace/usePaperWorkspace";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
 import type {
   AnalysisTab,
   PendingInquiryRequest,
@@ -9,7 +10,12 @@ import type {
   WorkspaceState
 } from "@/features/paper-workspace/workspaceTypes";
 import type { InquiryType, KnowledgeCandidate, LearningInquiry } from "@/modules/inquiry/types";
-import type { PaperAnalysis, SourceAnchor } from "@/modules/paper-analysis/types";
+import type {
+  PaperAnalysis,
+  RetryableAnalysisStage,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
+import { AnalysisStageNotice } from "./AnalysisStageNotice";
 import { ArgumentPanel } from "./ArgumentPanel";
 import { ConceptIndexPanel } from "./ConceptIndexPanel";
 import { InteractionHistoryPanel } from "./InteractionHistoryPanel";
@@ -18,6 +24,7 @@ import { OverviewPanel } from "./OverviewPanel";
 
 interface AnalysisSidebarProps {
   analysis: PaperAnalysis;
+  sections: PaperSectionViewModel[];
   sidebarMode: SidebarMode;
   activeInquiry: LearningInquiry | null;
   activeTab: AnalysisTab;
@@ -42,6 +49,8 @@ interface AnalysisSidebarProps {
   pendingInquiry: PendingInquiryRequest | null;
   retryInquiry: () => Promise<boolean>;
   saveKnowledge: (candidate: Omit<KnowledgeCandidate, "id">) => void;
+  retryingAnalysisStage: RetryableAnalysisStage | null;
+  retryAnalysisStage: (stage: RetryableAnalysisStage) => Promise<boolean>;
 }
 
 const tabs: Array<{ id: AnalysisTab; label: string }> = [
@@ -53,6 +62,7 @@ const tabs: Array<{ id: AnalysisTab; label: string }> = [
 
 export function AnalysisSidebar({
   analysis,
+  sections,
   sidebarMode,
   activeInquiry,
   activeTab,
@@ -70,10 +80,17 @@ export function AnalysisSidebar({
   status,
   error,
   pendingInquiry,
-  retryInquiry
+  retryInquiry,
+  retryingAnalysisStage,
+  retryAnalysisStage
 }: AnalysisSidebarProps) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const activeLabel = tabs.find((tab) => tab.id === activeTab)?.label ?? "Analysis";
+  const activeStage: RetryableAnalysisStage | null =
+    activeTab === "interactions" ? null : activeTab;
+  const activeStageStatus = analysis.stageStatuses.find(
+    (stageStatus) => stageStatus.stage === activeStage
+  );
 
   if (sidebarMode === "inquiry" && activeInquiry === null) {
     return (
@@ -103,7 +120,7 @@ export function AnalysisSidebar({
         <InquiryPanel
           key={activeInquiry.id}
           inquiry={activeInquiry}
-          sections={analysis.document.sections}
+          sections={sections}
           closeInquiry={closeInquiry}
           focusSource={focusSource}
           submitFollowUp={submitFollowUp}
@@ -160,6 +177,15 @@ export function AnalysisSidebar({
         aria-label={activeLabel}
         className="analysis-tabpanel"
       >
+        {activeStageStatus === undefined ? null : (
+          <AnalysisStageNotice
+            status={activeStageStatus}
+            retrying={retryingAnalysisStage === activeStage}
+            onRetry={() => {
+              if (activeStage !== null) void retryAnalysisStage(activeStage);
+            }}
+          />
+        )}
         {activeTab === "overview" ? (
           <OverviewPanel
             overview={analysis.overview}
@@ -169,7 +195,9 @@ export function AnalysisSidebar({
         ) : null}
         {activeTab === "arguments" ? (
           <ArgumentPanel
-            arguments={analysis.arguments}
+            document={analysis.document}
+            argumentNodes={analysis.argumentNodes}
+            argumentRelations={analysis.argumentRelations}
             selectedItemId={selectedItemId}
             selectAnalysisItem={selectAnalysisItem}
             startInquiry={startInquiry}
@@ -178,7 +206,7 @@ export function AnalysisSidebar({
         {activeTab === "concepts" ? (
           <ConceptIndexPanel
             concepts={analysis.concepts}
-            sections={analysis.document.sections}
+            sections={sections}
             selectedItemId={selectedItemId}
             selectAnalysisItem={selectAnalysisItem}
             startInquiry={startInquiry}
@@ -188,7 +216,7 @@ export function AnalysisSidebar({
           <InteractionHistoryPanel
             interactions={interactions}
             knowledgeCandidates={knowledgeCandidates}
-            sections={analysis.document.sections}
+            sections={sections}
             reopenInquiry={reopenInquiry}
           />
         ) : null}

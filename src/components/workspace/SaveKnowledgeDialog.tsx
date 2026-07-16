@@ -83,7 +83,7 @@ export function SaveKnowledgeDialog({ inquiry, onSave, onClose }: SaveKnowledgeD
       <dl className="knowledge-inclusions">
         <div>
           <dt>Included source</dt>
-          <dd>{inquiry.source.quote}</dd>
+          <dd>{inquiry.source.selectedText ?? "Source passage"}</dd>
         </div>
         <div>
           <dt>Included question</dt>

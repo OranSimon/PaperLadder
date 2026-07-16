@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { PaperBlock } from "@/modules/paper-structure/types";
 import type {
   conceptExtractionResultSchema,
   conceptRelationSchema,
@@ -15,7 +16,7 @@ export interface ConceptExtractionInput {
   paperId: string;
   sectionId: string;
   sectionTitle: string;
-  text: string;
+  blocks: PaperBlock[];
 }
 
 export interface ExplanationConceptExtractionInput {

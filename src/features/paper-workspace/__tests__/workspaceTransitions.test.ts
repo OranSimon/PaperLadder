@@ -20,7 +20,7 @@ const source: SourceAnchor = {
   blockId: "block_1",
   startOffset: 0,
   endOffset: 9,
-  quote: "Attention"
+  selectedText: "Attention"
 };
 
 const answer: InquiryAnswer = {
@@ -103,7 +103,7 @@ describe("workspace transitions", () => {
         endOffset: 28,
         originId: "claim_1"
       })
-    ).toMatchObject({ quote: "removes recurrence", originId: "claim_1" });
+    ).toMatchObject({ selectedText: "removes recurrence", originId: "claim_1" });
   });
 
   it("rejects selections whose offsets are reversed", () => {
@@ -170,6 +170,7 @@ describe("workspace transitions", () => {
       status: "ready",
       paperText: "Attention removes recurrence.",
       analysis: null,
+      retryingAnalysisStage: null,
       activeSectionId: "section_1",
       activeTab: "overview",
       annotationVisibility: { concept: true, claim: true, evidence: true },

@@ -1,4 +1,5 @@
 import type { Concept } from "@/modules/concept-extraction/types";
+import { getSectionBlocks } from "@/modules/paper-structure/service";
 import type { PaperStructure } from "@/modules/paper-structure/types";
 import { repositories, setActivePaperConceptIds } from "../repositories";
 import { extractConceptsForPaperInputSchema, parseUseCaseInput } from "./validation";
@@ -12,7 +13,7 @@ export async function extractConceptsForPaper(input: { userId: string; paper: Pa
       paperId: parsed.paper.id,
       sectionId: section.id,
       sectionTitle: section.title,
-      text: section.paragraphs.join("\n\n")
+      blocks: getSectionBlocks(parsed.paper, section)
     });
     await repositories.conceptGraph.addConcepts(extraction.concepts);
     await repositories.conceptGraph.addRelations(extraction.relations);

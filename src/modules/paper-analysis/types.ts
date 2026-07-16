@@ -1,61 +1,72 @@
-import type { Concept } from "@/modules/concept-extraction/types";
-import type { PaperStructure } from "@/modules/paper-structure/types";
+import type { PaperStructure, SourceAnchor } from "@/modules/paper-structure/types";
+import type { GroundingIssue } from "./grounding/types";
 
+export type { SourceAnchor } from "@/modules/paper-structure/types";
+
+export type AnalysisBasis = "explicit_statement" | "model_inference";
+export type AnalysisStage = "structure" | "overview" | "concepts" | "arguments";
+export type RetryableAnalysisStage = Exclude<AnalysisStage, "structure">;
 export type AnnotationType = "concept" | "claim" | "evidence";
-export type ArgumentNodeType =
-  "research_problem" | "premise" | "claim" | "evidence" | "inference" | "conclusion" | "limitation";
-export type ConceptCategory = "core" | "methods" | "mathematical" | "experiments_metrics";
-export type ConceptImportance = "high" | "medium" | "supporting";
 
-export interface SourceAnchor {
-  paperId: string;
-  sectionId: string;
-  blockId: string;
-  startOffset?: number;
-  endOffset?: number;
-  quote: string;
-  originId?: string;
+export interface AnalysisProvenance {
+  sourceAnchors: SourceAnchor[];
+  basis: AnalysisBasis;
+  confidence: number;
 }
 
-export interface PaperBlock {
+export interface GroundedAnalysisText {
   id: string;
-  kind: "paragraph";
   text: string;
+  provenance: AnalysisProvenance;
 }
 
-export interface AnalyzedPaperSection {
-  id: string;
-  title: string;
-  blocks: PaperBlock[];
-  conceptCount: number;
-  claimCount: number;
+export interface PaperOverview {
+  objective: GroundedAnalysisText;
+  researchQuestion: GroundedAnalysisText;
+  coreContributions: GroundedAnalysisText[];
+  methodSummary: GroundedAnalysisText[];
+  mainFindings: GroundedAnalysisText[];
+  limitations: GroundedAnalysisText[];
 }
 
-export interface AnalysisItem {
+export interface PaperConcept {
   id: string;
-  label: string;
-  summary: string;
-  source: SourceAnchor;
+  canonicalName: string;
+  aliases: string[];
+  category:
+    | "core_concept"
+    | "method"
+    | "mathematical_concept"
+    | "metric"
+    | "dataset"
+    | "experimental_concept"
+    | "other";
+  paperSpecificDescription: string;
+  importance: "high" | "medium" | "low";
+  provenance: AnalysisProvenance;
 }
 
 export interface ArgumentNode {
   id: string;
-  type: ArgumentNodeType;
-  title: string;
-  summary: string;
-  source: SourceAnchor;
-  relation?: string;
-  children: ArgumentNode[];
+  kind:
+    | "research_problem"
+    | "premise"
+    | "claim"
+    | "evidence"
+    | "inference"
+    | "conclusion"
+    | "limitation";
+  statement: string;
+  provenance: AnalysisProvenance;
 }
 
-export interface PaperConceptMention {
+export interface ArgumentRelation {
   id: string;
-  conceptId?: string;
-  name: string;
-  description: string;
-  category: ConceptCategory;
-  importance: ConceptImportance;
-  source: SourceAnchor;
+  sourceNodeId: string;
+  targetNodeId: string;
+  type: "SUPPORTS" | "JUSTIFIES" | "DERIVES_FROM" | "EVALUATES" | "QUALIFIES" | "CONTRADICTS";
+  explanation?: string;
+  confidence: number;
 }
 
 export type AnalysisTarget =
@@ -69,31 +80,63 @@ export interface PaperAnnotation {
   target: AnalysisTarget;
 }
 
+export interface AnalysisMetadata {
+  provider: string;
+  model: string;
+  generatedAt: string;
+  pipelineVersion: string;
+  promptVersions: { overview: string; concepts: string; arguments: string };
+  durationMs?: number;
+  stageDurationsMs?: Partial<Record<RetryableAnalysisStage, number>>;
+}
+
+export interface AnalysisStageStatus {
+  stage: AnalysisStage;
+  status: "pending" | "running" | "completed" | "partial" | "failed";
+  message?: string;
+  retryable?: boolean;
+}
+
 export interface PaperAnalysis {
   id: string;
   paperId: string;
-  document: {
-    id: string;
-    title: string;
-    authors: string[];
-    year: number;
-    venue: string;
-    sections: AnalyzedPaperSection[];
-  };
-  overview: {
-    researchQuestion: AnalysisItem;
-    contributions: AnalysisItem[];
-    method: AnalysisItem;
-    findings: AnalysisItem[];
-    limitations: AnalysisItem[];
-  };
-  arguments: ArgumentNode[];
-  concepts: PaperConceptMention[];
+  document: PaperStructure;
+  overview: PaperOverview | null;
+  concepts: PaperConcept[];
+  argumentNodes: ArgumentNode[];
+  argumentRelations: ArgumentRelation[];
   annotations: PaperAnnotation[];
+  metadata: AnalysisMetadata;
+  stageStatuses: AnalysisStageStatus[];
+  validationWarnings: GroundingIssue[];
 }
+
+export interface AnalysisStagePatchMetadata {
+  provider: string;
+  model: string;
+  generatedAt: string;
+  durationMs: number;
+  promptVersion: string;
+}
+
+type AnalysisStagePatchBase = {
+  paperId: string;
+  status: AnalysisStageStatus;
+  warnings: GroundingIssue[];
+  annotations: PaperAnnotation[];
+  metadata: AnalysisStagePatchMetadata;
+};
+
+export type AnalysisStagePatch =
+  | (AnalysisStagePatchBase & { stage: "overview"; overview: PaperOverview })
+  | (AnalysisStagePatchBase & { stage: "concepts"; concepts: PaperConcept[] })
+  | (AnalysisStagePatchBase & {
+      stage: "arguments";
+      argumentNodes: ArgumentNode[];
+      argumentRelations: ArgumentRelation[];
+    });
 
 export interface PaperAnalysisInput {
   paper: PaperStructure;
-  concepts: Concept[];
   originalText: string;
 }

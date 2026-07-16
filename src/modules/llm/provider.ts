@@ -1,6 +1,9 @@
-import type { StructuredGenerationInput, TextGenerationInput } from "./types";
+import type { StructuredGenerationRequest, StructuredGenerationResult } from "./types";
 
-export interface LLMProvider {
-  generateStructured<T>(input: StructuredGenerationInput<T>): Promise<T>;
-  generateText(input: TextGenerationInput): Promise<string>;
+export interface StructuredGenerationProvider {
+  readonly name: string;
+  readonly model: string;
+  generateStructured<T>(
+    request: StructuredGenerationRequest<T>
+  ): Promise<StructuredGenerationResult<T>>;
 }

@@ -10,13 +10,13 @@ describe("review system", () => {
           id: "concept_attention",
           name: "Attention",
           description: "Token weighting.",
-          sourceSpans: []
+          sourceAnchors: []
         },
         {
           id: "concept_embedding",
           name: "Embedding",
           description: "Vector representation.",
-          sourceSpans: []
+          sourceAnchors: []
         }
       ],
       states: [

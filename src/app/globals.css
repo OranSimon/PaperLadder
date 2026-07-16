@@ -337,6 +337,13 @@ select:focus-visible {
   margin-top: 4px;
 }
 
+.provider-privacy-notice {
+  margin: 2px 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
 .primary-button {
   border-color: var(--accent);
   background: var(--accent);
@@ -405,6 +412,11 @@ select:focus-visible {
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: capitalize;
+}
+
+.workspace-analysis-metadata {
+  color: var(--muted);
+  font-size: 0.7rem;
 }
 
 .reading-workspace {
@@ -560,6 +572,19 @@ select:focus-visible {
   font-size: 0.72rem;
 }
 
+.paper-source-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 5px 0 0 15px;
+}
+
+.paper-source-marker {
+  padding: 3px 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
 .selection-action-menu {
   position: sticky;
   z-index: 2;
@@ -607,6 +632,29 @@ select:focus-visible {
 
 .analysis-tabpanel {
   margin-top: 20px;
+}
+
+.analysis-stage-notice {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 10px;
+}
+
+.analysis-stage-notice-failed {
+  border-color: color-mix(in srgb, var(--error) 35%, var(--border));
+}
+
+.analysis-stage-notice p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.analysis-stage-notice button {
+  width: fit-content;
 }
 
 .analysis-panel-content,
@@ -686,10 +734,11 @@ select:focus-visible {
   font-size: 0.72rem;
 }
 
-.argument-outline .argument-outline {
+.argument-relations {
   margin-left: 18px;
   border-left: 2px solid var(--border);
   padding-left: 12px;
+  list-style: none;
 }
 
 .argument-node-heading {
@@ -697,15 +746,22 @@ select:focus-visible {
 }
 
 .outline-toggle {
-  width: 28px;
-  height: 28px;
-  padding: 0;
+  padding: 5px 7px;
 }
 
 .argument-relation {
   color: var(--muted);
   font-size: 0.76rem;
-  text-transform: capitalize;
+}
+
+.argument-relation p {
+  margin: 6px 0;
+}
+
+.concept-aliases span {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 .concept-category-empty {
@@ -801,6 +857,10 @@ select:focus-visible {
   }
 
   .workspace-status {
+    display: none;
+  }
+
+  .workspace-analysis-metadata {
     display: none;
   }
 

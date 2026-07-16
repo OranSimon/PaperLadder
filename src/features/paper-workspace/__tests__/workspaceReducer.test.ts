@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { InquiryAnswer, KnowledgeCandidate, LearningInquiry } from "@/modules/inquiry/types";
-import type { PaperAnalysis, SourceAnchor } from "@/modules/paper-analysis/types";
+import type {
+  AnalysisStagePatch,
+  PaperAnalysis,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
 import { initialWorkspaceState, workspaceReducer } from "../workspaceReducer";
+import {
+  createPaperSectionViewModels,
+  selectRetryableAnalysisStages
+} from "../workspaceViewModels";
 
 const source: SourceAnchor = {
   paperId: "paper_1",
@@ -9,38 +17,113 @@ const source: SourceAnchor = {
   blockId: "block_1",
   startOffset: 0,
   endOffset: 9,
-  quote: "Attention"
+  selectedText: "Attention"
 };
 
 const analysis: PaperAnalysis = {
   id: "analysis_1",
   paperId: "paper_1",
   document: {
-    id: "document_1",
+    id: "paper_1",
     title: "Attention Paper",
-    authors: [],
-    year: 2026,
-    venue: "Test",
     sections: [
       {
         id: "section_1",
+        paperId: "paper_1",
         title: "Abstract",
-        blocks: [{ id: "block_1", kind: "paragraph", text: "Attention removes recurrence." }],
-        conceptCount: 1,
-        claimCount: 1
+        order: 0,
+        level: 1,
+        blockIds: ["block_1"]
       }
-    ]
+    ],
+    blocks: [
+      {
+        id: "block_1",
+        paperId: "paper_1",
+        sectionId: "section_1",
+        order: 0,
+        kind: "paragraph",
+        text: "Attention removes recurrence."
+      }
+    ],
+    parseWarnings: [],
+    createdAt: "2026-01-01T00:00:00.000Z"
   },
   overview: {
-    researchQuestion: { id: "question_1", label: "Question", summary: "Summary", source },
-    contributions: [],
-    method: { id: "method_1", label: "Method", summary: "Summary", source },
-    findings: [],
+    objective: {
+      id: "objective_1",
+      text: "Summary",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    },
+    researchQuestion: {
+      id: "question_1",
+      text: "Summary",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    },
+    coreContributions: [],
+    methodSummary: [],
+    mainFindings: [],
     limitations: []
   },
-  arguments: [],
-  concepts: [],
-  annotations: []
+  concepts: [
+    {
+      id: "concept_1",
+      canonicalName: "Attention",
+      aliases: [],
+      category: "core_concept",
+      paperSpecificDescription: "A token interaction mechanism.",
+      importance: "high",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    }
+  ],
+  argumentNodes: [
+    {
+      id: "claim_1",
+      kind: "claim",
+      statement: "Attention removes recurrence.",
+      provenance: { sourceAnchors: [source], basis: "explicit_statement", confidence: 1 }
+    }
+  ],
+  argumentRelations: [],
+  annotations: [],
+  metadata: {
+    provider: "mock",
+    model: "mock",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    pipelineVersion: "test",
+    promptVersions: { overview: "test", concepts: "test", arguments: "test" }
+  },
+  stageStatuses: [
+    { stage: "structure", status: "completed" },
+    { stage: "overview", status: "completed" },
+    { stage: "concepts", status: "completed" },
+    { stage: "arguments", status: "failed", message: "Arguments failed.", retryable: true }
+  ],
+  validationWarnings: []
+};
+
+const argumentPatch: AnalysisStagePatch = {
+  stage: "arguments",
+  paperId: "paper_1",
+  argumentNodes: [
+    {
+      id: "claim_retry",
+      kind: "claim",
+      statement: "Validated attention claims remain grounded.",
+      provenance: { sourceAnchors: [source], basis: "model_inference", confidence: 0.8 }
+    }
+  ],
+  argumentRelations: [],
+  annotations: [],
+  warnings: [],
+  status: { stage: "arguments", status: "completed" },
+  metadata: {
+    provider: "mock",
+    model: "mock",
+    generatedAt: "2026-01-02T00:00:00.000Z",
+    durationMs: 15,
+    promptVersion: "arguments-retry"
+  }
 };
 
 const answer: InquiryAnswer = {
@@ -81,6 +164,104 @@ const candidate: KnowledgeCandidate = {
 };
 
 describe("workspaceReducer", () => {
+  it("builds canonical section view models with grounded item counts", () => {
+    expect(createPaperSectionViewModels(analysis)).toEqual([
+      {
+        ...analysis.document.sections[0],
+        blocks: analysis.document.blocks,
+        conceptCount: 1,
+        claimCount: 1
+      }
+    ]);
+  });
+
+  it("starts a retry without discarding successful or failed-stage data", () => {
+    const ready = workspaceReducer(initialWorkspaceState, {
+      type: "analysisSucceeded",
+      analysis
+    });
+    const retrying = workspaceReducer(ready, {
+      type: "analysisStageRetryStarted",
+      stage: "arguments"
+    });
+
+    expect(retrying).toMatchObject({
+      mode: "workspace",
+      status: "ready",
+      retryingAnalysisStage: "arguments",
+      analysis: {
+        overview: analysis.overview,
+        concepts: analysis.concepts,
+        argumentNodes: analysis.argumentNodes,
+        stageStatuses: expect.arrayContaining([
+          { stage: "overview", status: "completed" },
+          { stage: "concepts", status: "completed" },
+          { stage: "arguments", status: "running" }
+        ])
+      }
+    });
+  });
+
+  it("merges a successful retry into only the requested stage", () => {
+    const ready = workspaceReducer(initialWorkspaceState, {
+      type: "analysisSucceeded",
+      analysis
+    });
+    const retrying = workspaceReducer(ready, {
+      type: "analysisStageRetryStarted",
+      stage: "arguments"
+    });
+    const retried = workspaceReducer(retrying, {
+      type: "analysisStageRetrySucceeded",
+      patch: argumentPatch
+    });
+
+    expect(retried.retryingAnalysisStage).toBeNull();
+    expect(retried.analysis?.overview).toEqual(analysis.overview);
+    expect(retried.analysis?.concepts).toEqual(analysis.concepts);
+    expect(retried.analysis?.argumentNodes).toEqual(argumentPatch.argumentNodes);
+    expect(retried.analysis?.stageStatuses).toContainEqual({
+      stage: "arguments",
+      status: "completed"
+    });
+  });
+
+  it("keeps all accepted data when a retry fails and exposes only that retryable stage", () => {
+    const ready = workspaceReducer(initialWorkspaceState, {
+      type: "analysisSucceeded",
+      analysis
+    });
+    const retrying = workspaceReducer(ready, {
+      type: "analysisStageRetryStarted",
+      stage: "arguments"
+    });
+    const failed = workspaceReducer(retrying, {
+      type: "analysisStageRetryFailed",
+      stage: "arguments",
+      message: "Argument analysis could not be completed."
+    });
+
+    expect(failed).toMatchObject({
+      mode: "workspace",
+      status: "ready",
+      retryingAnalysisStage: null,
+      analysis: {
+        overview: analysis.overview,
+        concepts: analysis.concepts,
+        argumentNodes: analysis.argumentNodes,
+        stageStatuses: expect.arrayContaining([
+          {
+            stage: "arguments",
+            status: "failed",
+            message: "Argument analysis could not be completed.",
+            retryable: true
+          }
+        ])
+      }
+    });
+    expect(selectRetryableAnalysisStages(failed)).toEqual(["arguments"]);
+  });
+
   it("moves an analysis selection into its stable paper context", () => {
     const analyzed = workspaceReducer(initialWorkspaceState, {
       type: "analysisSucceeded",
@@ -181,7 +362,7 @@ describe("workspaceReducer", () => {
       paperId: "paper_2",
       sectionId: "section_2",
       blockId: "block_2",
-      quote: "Convolutions preserve locality."
+      selectedText: "Convolutions preserve locality."
     };
     const newAnalysis: PaperAnalysis = {
       ...analysis,
@@ -189,21 +370,37 @@ describe("workspaceReducer", () => {
       paperId: "paper_2",
       document: {
         ...analysis.document,
-        id: "document_2",
+        id: "paper_2",
         sections: [
           {
             id: "section_2",
+            paperId: "paper_2",
             title: "Introduction",
-            blocks: [{ id: "block_2", kind: "paragraph", text: "Convolutions preserve locality." }],
-            conceptCount: 1,
-            claimCount: 1
+            order: 0,
+            level: 1,
+            blockIds: ["block_2"]
+          }
+        ],
+        blocks: [
+          {
+            id: "block_2",
+            paperId: "paper_2",
+            sectionId: "section_2",
+            order: 0,
+            kind: "paragraph",
+            text: "Convolutions preserve locality."
           }
         ]
       },
       overview: {
-        ...analysis.overview,
-        researchQuestion: { ...analysis.overview.researchQuestion, source: newSource },
-        method: { ...analysis.overview.method, source: newSource }
+        ...analysis.overview!,
+        researchQuestion: {
+          ...analysis.overview!.researchQuestion,
+          provenance: {
+            ...analysis.overview!.researchQuestion.provenance,
+            sourceAnchors: [newSource]
+          }
+        }
       }
     };
     const previousPaperState = {

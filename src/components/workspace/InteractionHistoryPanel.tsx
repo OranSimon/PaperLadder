@@ -1,10 +1,10 @@
 import type { KnowledgeCandidate, LearningInquiry } from "@/modules/inquiry/types";
-import type { AnalyzedPaperSection } from "@/modules/paper-analysis/types";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
 
 interface InteractionHistoryPanelProps {
   interactions: LearningInquiry[];
   knowledgeCandidates: KnowledgeCandidate[];
-  sections: AnalyzedPaperSection[];
+  sections: PaperSectionViewModel[];
   reopenInquiry: (inquiryId: string) => void;
 }
 
@@ -40,7 +40,7 @@ export function InteractionHistoryPanel({
             <span className="interaction-section">
               {sectionTitles.get(interaction.source.sectionId) ?? interaction.source.sectionId}
             </span>
-            <q>{interaction.source.quote}</q>
+            <q>{interaction.source.selectedText ?? "Source passage"}</q>
             <span className="interaction-status">{interaction.resolution}</span>
             {interaction.savedKnowledgeId ? (
               <>

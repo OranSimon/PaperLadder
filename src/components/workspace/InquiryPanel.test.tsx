@@ -9,7 +9,7 @@ const source: SourceAnchor = {
   paperId: "paper_1",
   sectionId: "section_1",
   blockId: "block_1",
-  quote: "Attention"
+  selectedText: "Attention"
 };
 
 const answer: InquiryAnswer = {
@@ -43,8 +43,21 @@ function inquiry(id: string, nodeId: string): LearningInquiry {
 const sections = [
   {
     id: "section_1",
+    paperId: "paper_1",
     title: "Method",
-    blocks: [{ id: "block_1", kind: "paragraph" as const, text: "Attention" }],
+    order: 0,
+    level: 1,
+    blockIds: ["block_1"],
+    blocks: [
+      {
+        id: "block_1",
+        paperId: "paper_1",
+        sectionId: "section_1",
+        order: 0,
+        kind: "paragraph" as const,
+        text: "Attention"
+      }
+    ],
     conceptCount: 1,
     claimCount: 1
   }

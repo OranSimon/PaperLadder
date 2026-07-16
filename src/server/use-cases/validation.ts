@@ -1,5 +1,10 @@
 import { conceptSchema } from "@/modules/concept-extraction/schemas";
 import { paperIngestionInputSchema } from "@/modules/paper-ingestion/schemas";
+import {
+  analysisStagePatchSchema,
+  paperAnalysisSchema,
+  retryableAnalysisStageSchema
+} from "@/modules/paper-analysis/schemas";
 import { paperStructureSchema } from "@/modules/paper-structure/schemas";
 import { parseOrThrow } from "@/modules/shared/validation";
 import { userConceptFamiliaritySchema } from "@/modules/user-knowledge/schemas";
@@ -15,6 +20,71 @@ export const extractConceptsForPaperInputSchema = z.object({
 export const ingestPaperTextInputSchema = z.object({
   text: paperIngestionInputSchema.shape.text
 });
+
+export const fullAnalysisRequestSchema = z
+  .object({
+    mode: z.literal("full"),
+    text: paperIngestionInputSchema.shape.text.min(200)
+  })
+  .strict();
+
+export const stageAnalysisRequestSchema = z
+  .object({
+    mode: z.literal("stage"),
+    text: paperIngestionInputSchema.shape.text.min(200),
+    stage: retryableAnalysisStageSchema
+  })
+  .strict();
+
+export const paperAnalysisRequestSchema = z.discriminatedUnion("mode", [
+  fullAnalysisRequestSchema,
+  stageAnalysisRequestSchema
+]);
+
+export const fullAnalysisResponseSchema = z
+  .object({ kind: z.literal("full"), analysis: paperAnalysisSchema })
+  .strict();
+
+export const stageAnalysisResponseSchema = z
+  .object({ kind: z.literal("stage"), patch: analysisStagePatchSchema })
+  .strict();
+
+export const paperAnalysisResponseSchema = z.discriminatedUnion("kind", [
+  fullAnalysisResponseSchema,
+  stageAnalysisResponseSchema
+]);
+
+export const paperAnalysisErrorCodeSchema = z.enum([
+  "INVALID_INPUT",
+  "PAPER_TOO_SHORT",
+  "PAPER_TOO_LARGE",
+  "STRUCTURE_FAILURE",
+  "MISSING_PROVIDER_CONFIGURATION",
+  "PROVIDER_AUTHENTICATION",
+  "PROVIDER_RATE_LIMIT",
+  "PROVIDER_TIMEOUT",
+  "PROVIDER_UPSTREAM",
+  "EMPTY_MODEL_RESPONSE",
+  "MALFORMED_JSON",
+  "SCHEMA_VALIDATION",
+  "GROUNDING_VALIDATION",
+  "ALL_STAGES_FAILED"
+]);
+
+export const analysisErrorResponseSchema = z
+  .object({
+    error: z
+      .object({
+        code: paperAnalysisErrorCodeSchema,
+        message: z.string().min(1),
+        retryable: z.boolean()
+      })
+      .strict()
+  })
+  .strict();
+
+export type FullAnalysisRequest = z.infer<typeof fullAnalysisRequestSchema>;
+export type StageAnalysisRequest = z.infer<typeof stageAnalysisRequestSchema>;
 
 export const explainUnfamiliarConceptInputSchema = z.object({
   userId: idSchema,

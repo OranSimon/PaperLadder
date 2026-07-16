@@ -1,14 +1,28 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AnalyzedPaperSection, SourceAnchor } from "@/modules/paper-analysis/types";
+import type { PaperSectionViewModel } from "@/features/paper-workspace/workspaceViewModels";
+import type { SourceAnchor } from "@/modules/paper-analysis/types";
 import { PaperSection } from "./PaperSection";
 
-function section(id: string, text: string): AnalyzedPaperSection {
+function section(id: string, text: string): PaperSectionViewModel {
   return {
     id,
+    paperId: id === "section_a" ? "paper_a" : "paper_b",
     title: id,
-    blocks: [{ id: "duplicate_block", kind: "paragraph", text }],
+    order: 0,
+    level: 1,
+    blockIds: ["duplicate_block"],
+    blocks: [
+      {
+        id: "duplicate_block",
+        paperId: id === "section_a" ? "paper_a" : "paper_b",
+        sectionId: id,
+        order: 0,
+        kind: "paragraph",
+        text
+      }
+    ],
     conceptCount: 0,
     claimCount: 0
   };
@@ -25,7 +39,7 @@ describe("PaperSection", () => {
       paperId: "paper_b",
       sectionId: "section_b",
       blockId: "duplicate_block",
-      quote: "Second passage."
+      selectedText: "Second passage."
     };
     const sharedProps = {
       annotations: [],
@@ -62,7 +76,7 @@ describe("PaperSection", () => {
     expect(secondBlock).toHaveFocus();
   });
 
-  it("selects the explicit analysis target carried by an annotation", () => {
+  it("renders and selects only the exact validated annotation span", () => {
     const selectAnalysisItem = vi.fn();
     const targetSource: SourceAnchor = {
       paperId: "paper_a",
@@ -70,7 +84,7 @@ describe("PaperSection", () => {
       blockId: "duplicate_block",
       startOffset: 0,
       endOffset: 5,
-      quote: "First",
+      selectedText: "First",
       originId: "unrelated_origin"
     };
 
@@ -94,8 +108,123 @@ describe("PaperSection", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "First annotation, concept" }));
+    const annotation = screen.getByRole("button", { name: "First annotation, concept" });
+    expect(annotation).toHaveTextContent("First");
+    expect(annotation).not.toHaveTextContent("passage");
+    fireEvent.click(annotation);
 
     expect(selectAnalysisItem).toHaveBeenCalledWith("concept_mention_1", "concepts", targetSource);
+  });
+
+  it("keeps block-level source text plain and renders a separate source marker", () => {
+    const selectAnalysisItem = vi.fn();
+    const targetSource: SourceAnchor = {
+      paperId: "paper_a",
+      sectionId: "section_a",
+      blockId: "duplicate_block"
+    };
+
+    render(
+      <PaperSection
+        paperId="paper_a"
+        section={section("section_a", "First passage.")}
+        annotations={[
+          {
+            id: "annotation_claim_1",
+            type: "claim",
+            label: "Block-level claim",
+            source: targetSource,
+            target: { kind: "argument", itemId: "claim_1" }
+          }
+        ]}
+        annotationVisibility={{ concept: true, claim: true, evidence: true }}
+        focusedSource={null}
+        selectAnalysisItem={selectAnalysisItem}
+        askAboutPassage={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("First passage.", { selector: ".paper-block" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /annotation, claim/i })).toBeNull();
+    const marker = screen.getByRole("button", {
+      name: "View claim source for Block-level claim (annotation_claim_1)"
+    });
+    fireEvent.click(marker);
+
+    expect(selectAnalysisItem).toHaveBeenCalledWith("claim_1", "arguments", targetSource);
+  });
+
+  it("downgrades an end offset beyond the block to a labeled block marker", () => {
+    const targetSource: SourceAnchor = {
+      paperId: "paper_a",
+      sectionId: "section_a",
+      blockId: "duplicate_block",
+      startOffset: 6,
+      endOffset: 100,
+      selectedText: "passage."
+    };
+
+    render(
+      <PaperSection
+        paperId="paper_a"
+        section={section("section_a", "First passage.")}
+        annotations={[
+          {
+            id: "annotation_overflow",
+            type: "evidence",
+            label: "Tail evidence",
+            source: targetSource,
+            target: { kind: "argument", itemId: "evidence_1" }
+          }
+        ]}
+        annotationVisibility={{ concept: true, claim: true, evidence: true }}
+        focusedSource={null}
+        selectAnalysisItem={vi.fn()}
+        askAboutPassage={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: /annotation, evidence/i })).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "View evidence source for Tail evidence (annotation_overflow)"
+      })
+    ).toBeVisible();
+  });
+
+  it("downgrades non-integer offsets to a labeled block marker", () => {
+    render(
+      <PaperSection
+        paperId="paper_a"
+        section={section("section_a", "First passage.")}
+        annotations={[
+          {
+            id: "annotation_fractional",
+            type: "concept",
+            label: "Fractional concept",
+            source: {
+              paperId: "paper_a",
+              sectionId: "section_a",
+              blockId: "duplicate_block",
+              startOffset: 0.5,
+              endOffset: 5,
+              selectedText: "First"
+            },
+            target: { kind: "concept", itemId: "concept_1" }
+          }
+        ]}
+        annotationVisibility={{ concept: true, claim: true, evidence: true }}
+        focusedSource={null}
+        selectAnalysisItem={vi.fn()}
+        askAboutPassage={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: /annotation, concept/i })).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "View concept source for Fractional concept (annotation_fractional)"
+      })
+    ).toBeVisible();
   });
 });

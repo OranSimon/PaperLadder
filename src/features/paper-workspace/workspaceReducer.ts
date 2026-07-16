@@ -1,7 +1,9 @@
+import { mergeAnalysisStagePatch } from "@/modules/paper-analysis/mergeStagePatch";
 import type { WorkspaceAction, WorkspaceState } from "./workspaceTypes";
 import {
   captureKnowledge,
   insertInquiryFollowUp,
+  replaceAnalysisStageStatus,
   selectAnalysisSource
 } from "./workspaceTransitions";
 
@@ -10,6 +12,7 @@ export const initialWorkspaceState: WorkspaceState = {
   status: "idle",
   paperText: "",
   analysis: null,
+  retryingAnalysisStage: null,
   activeSectionId: null,
   activeTab: "overview",
   annotationVisibility: {
@@ -29,8 +32,25 @@ export const initialWorkspaceState: WorkspaceState = {
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
-    case "paperTextChanged":
-      return { ...state, paperText: action.value };
+    case "paperTextChanged": {
+      const analysis =
+        state.analysis !== null && state.retryingAnalysisStage !== null
+          ? replaceAnalysisStageStatus(state.analysis, state.retryingAnalysisStage, {
+              stage: state.retryingAnalysisStage,
+              status: "failed",
+              message: "Analysis retry canceled because the paper text changed.",
+              retryable: true
+            })
+          : state.analysis;
+      return {
+        ...state,
+        status: analysis === null ? "idle" : "ready",
+        paperText: action.value,
+        analysis,
+        retryingAnalysisStage: null,
+        error: null
+      };
+    }
     case "analysisStarted":
       return { ...state, status: "analyzing", error: null };
     case "analysisSucceeded":
@@ -44,6 +64,44 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     case "analysisFailed":
       return { ...state, status: "error", error: action.message };
+    case "analysisStageRetryStarted":
+      if (state.analysis === null) return state;
+      return {
+        ...state,
+        mode: "workspace",
+        status: "ready",
+        analysis: replaceAnalysisStageStatus(state.analysis, action.stage, {
+          stage: action.stage,
+          status: "running"
+        }),
+        retryingAnalysisStage: action.stage,
+        error: null
+      };
+    case "analysisStageRetrySucceeded":
+      if (state.analysis === null) return state;
+      return {
+        ...state,
+        mode: "workspace",
+        status: "ready",
+        analysis: mergeAnalysisStagePatch(state.analysis, action.patch),
+        retryingAnalysisStage: null,
+        error: null
+      };
+    case "analysisStageRetryFailed":
+      if (state.analysis === null) return state;
+      return {
+        ...state,
+        mode: "workspace",
+        status: "ready",
+        analysis: replaceAnalysisStageStatus(state.analysis, action.stage, {
+          stage: action.stage,
+          status: "failed",
+          message: action.message,
+          retryable: true
+        }),
+        retryingAnalysisStage: null,
+        error: null
+      };
     case "tabSelected":
       return { ...state, activeTab: action.tab };
     case "annotationToggled":

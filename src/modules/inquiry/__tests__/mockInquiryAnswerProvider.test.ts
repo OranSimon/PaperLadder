@@ -11,7 +11,7 @@ describe("MockInquiryAnswerProvider", () => {
         paperId: "paper_1",
         sectionId: "section_1",
         blockId: "block_1",
-        quote: "The model removes recurrence."
+        selectedText: "The model removes recurrence."
       },
       analysis: { paperId: "paper_1" }
     } as InquiryAnswerInput;

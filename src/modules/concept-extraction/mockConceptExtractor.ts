@@ -1,5 +1,6 @@
 import { makeId } from "@/modules/shared/ids";
 import { parseOrThrow } from "@/modules/shared/validation";
+import type { SourceAnchor } from "@/modules/paper-structure/types";
 import { conceptExtractionResultSchema } from "./schemas";
 import type {
   Concept,
@@ -28,46 +29,46 @@ function normalizeName(term: string): string {
     .replace("Embeddings", "Embedding");
 }
 
-function spanKey(span: {
-  sectionId: string;
-  paragraphIndex: number;
-  startOffset: number;
-  endOffset: number;
-}) {
-  return `${span.sectionId}:${span.paragraphIndex}:${span.startOffset}:${span.endOffset}`;
+function anchorKey(anchor: SourceAnchor) {
+  return `${anchor.paperId}:${anchor.sectionId}:${anchor.blockId}:${anchor.startOffset}:${anchor.endOffset}`;
 }
 
 export class MockConceptExtractor implements ConceptExtractor {
   async extractFromPaperSection(input: ConceptExtractionInput): Promise<ConceptExtractionResult> {
-    const text = input.text.toLowerCase();
-    const matchedTerms = knownTerms.filter((term) => text.includes(term));
     const conceptByName = new Map<string, Concept>();
 
-    for (const term of matchedTerms) {
-      const name = normalizeName(term);
-      const startOffset = Math.max(0, text.indexOf(term));
-      const sourceSpan = {
-        sectionId: input.sectionId,
-        paragraphIndex: 0,
-        startOffset,
-        endOffset: startOffset + term.length
-      };
-      const existingConcept = conceptByName.get(name);
+    for (const block of input.blocks) {
+      const blockText = block.text.toLocaleLowerCase();
+      const matchedTerms = knownTerms.filter((term) => blockText.includes(term));
 
-      if (existingConcept) {
-        const key = spanKey(sourceSpan);
-        if (!existingConcept.sourceSpans.some((span) => spanKey(span) === key)) {
-          existingConcept.sourceSpans.push(sourceSpan);
+      for (const term of matchedTerms) {
+        const name = normalizeName(term);
+        const startOffset = block.text.toLocaleLowerCase().indexOf(term);
+        const sourceAnchor: SourceAnchor = {
+          paperId: input.paperId,
+          sectionId: input.sectionId,
+          blockId: block.id,
+          startOffset,
+          endOffset: startOffset + term.length,
+          selectedText: block.text.slice(startOffset, startOffset + term.length)
+        };
+        const existingConcept = conceptByName.get(name);
+
+        if (existingConcept) {
+          const key = anchorKey(sourceAnchor);
+          if (!existingConcept.sourceAnchors.some((anchor) => anchorKey(anchor) === key)) {
+            existingConcept.sourceAnchors.push(sourceAnchor);
+          }
+          continue;
         }
-        continue;
-      }
 
-      conceptByName.set(name, {
-        id: makeId("concept"),
-        name,
-        description: `Mock concept extracted from the ${input.sectionTitle} section.`,
-        sourceSpans: [sourceSpan]
-      });
+        conceptByName.set(name, {
+          id: makeId("concept"),
+          name,
+          description: `Mock concept extracted from the ${input.sectionTitle} section.`,
+          sourceAnchors: [sourceAnchor]
+        });
+      }
     }
 
     const concepts = [...conceptByName.values()];
@@ -94,7 +95,7 @@ export class MockConceptExtractor implements ConceptExtractor {
       id: makeId("concept"),
       name: normalizeName(term),
       description: "Mock child concept extracted from an explanation.",
-      sourceSpans: []
+      sourceAnchors: []
     }));
 
     return parseOrThrow(conceptExtractionResultSchema, {

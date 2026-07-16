@@ -1,14 +1,18 @@
-import type { AnalysisItem, PaperAnalysis } from "@/modules/paper-analysis/types";
+import type {
+  GroundedAnalysisText,
+  PaperAnalysis,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
 
 interface OverviewPanelProps {
   overview: PaperAnalysis["overview"];
   selectedItemId: string | null;
-  selectAnalysisItem: (itemId: string, tab: "overview", source: AnalysisItem["source"]) => void;
+  selectAnalysisItem: (itemId: string, tab: "overview", source: SourceAnchor) => void;
 }
 
 interface OverviewGroupProps {
   title: string;
-  items: AnalysisItem[];
+  items: GroundedAnalysisText[];
   selectedItemId: string | null;
   selectAnalysisItem: OverviewPanelProps["selectAnalysisItem"];
 }
@@ -18,18 +22,17 @@ function OverviewGroup({ title, items, selectedItemId, selectAnalysisItem }: Ove
     <section className="analysis-group">
       <h3>{title}</h3>
       <ul className="analysis-card-list">
-        {items.map((item) => (
-          <li key={item.id} className="analysis-card" data-selected={selectedItemId === item.id}>
-            <p className="analysis-item-label">{item.label}</p>
-            <p>{item.summary}</p>
-            <button
-              type="button"
-              onClick={() => selectAnalysisItem(item.id, "overview", item.source)}
-            >
-              View in paper
-            </button>
-          </li>
-        ))}
+        {items.map((item) => {
+          const source = item.provenance.sourceAnchors[0];
+          return (
+            <li key={item.id} className="analysis-card" data-selected={selectedItemId === item.id}>
+              <p>{item.text}</p>
+              <button type="button" onClick={() => selectAnalysisItem(item.id, "overview", source)}>
+                View in paper
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -40,8 +43,18 @@ export function OverviewPanel({
   selectedItemId,
   selectAnalysisItem
 }: OverviewPanelProps) {
+  if (overview === null) {
+    return <p className="placeholder-copy">Overview analysis is unavailable.</p>;
+  }
+
   return (
     <div className="analysis-panel-content">
+      <OverviewGroup
+        title="Objective"
+        items={[overview.objective]}
+        selectedItemId={selectedItemId}
+        selectAnalysisItem={selectAnalysisItem}
+      />
       <OverviewGroup
         title="Research question"
         items={[overview.researchQuestion]}
@@ -50,19 +63,19 @@ export function OverviewPanel({
       />
       <OverviewGroup
         title="Contributions"
-        items={overview.contributions}
+        items={overview.coreContributions}
         selectedItemId={selectedItemId}
         selectAnalysisItem={selectAnalysisItem}
       />
       <OverviewGroup
         title="Method"
-        items={[overview.method]}
+        items={overview.methodSummary}
         selectedItemId={selectedItemId}
         selectAnalysisItem={selectAnalysisItem}
       />
       <OverviewGroup
         title="Findings"
-        items={overview.findings}
+        items={overview.mainFindings}
         selectedItemId={selectedItemId}
         selectAnalysisItem={selectAnalysisItem}
       />

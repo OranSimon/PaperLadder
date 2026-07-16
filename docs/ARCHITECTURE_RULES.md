@@ -1,13 +1,21 @@
 # Architecture Rules
 
 - React components do not directly access repositories.
-- React components do not call LLM providers.
+- React components may not call LLM providers.
 - React components do not contain cross-module product workflows.
-- API route handlers stay thin and call use-cases.
+- API routes may not contain prompts or retry logic; handlers stay thin and call use-cases.
 - Cross-module workflows live in `src/server/use-cases`.
 - Workspace transitions and orchestration live in `src/features/paper-workspace`, outside React components.
 - Feature modules validate user-generated and external data with Zod.
-- Provider output is validated at its module boundary before it enters workspace or application state.
-- The `llm` module is the only place future LLM SDK calls may be introduced.
+- Only provider composition may import the DeepSeek adapter.
+- Accepted provider output passes non-empty content, JSON parsing, Zod validation, grounding validation, and normalization before it enters application state.
+- Raw model output and reasoning content are not accepted, persisted, returned, or normally logged.
+- Source anchors reference real paper sections and blocks; precise offsets must match selected source text.
+- Failed analysis stages preserve unrelated successful stages.
+- DeepSeek failure never falls back silently to mock.
+- Prompt versions are recorded in analysis metadata.
+- API keys and paper text remain out of browser bundles and normal logs.
+- Provider-specific transport belongs in `src/modules/llm`; domain types remain provider-neutral.
+- New dependencies require a documented reason. DeepSeek currently uses native server-side `fetch`, so no OpenAI-compatible SDK is required.
 - Phase 0 repositories are in-memory only.
 - Python worker assumptions stay outside UI components and core React state.

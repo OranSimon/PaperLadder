@@ -41,9 +41,14 @@ export function ImportWorkspace({
             placeholder="Paste an abstract, section, or full paper here…"
           />
 
+          <p className="provider-privacy-notice">
+            If this PaperLadder instance uses DeepSeek, submitting sends the pasted paper text to
+            DeepSeek for analysis. API credentials remain on the server.
+          </p>
+
           <div className="import-actions">
             <button className="primary-button" type="submit" disabled={isAnalyzing}>
-              {isAnalyzing ? "Analyzing paper…" : "Analyze paper"}
+              {isAnalyzing ? "Structuring and analyzing paper…" : "Analyze paper"}
             </button>
             <button type="button" onClick={onLoadSample} disabled={isAnalyzing}>
               Load sample paper

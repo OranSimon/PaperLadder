@@ -15,7 +15,7 @@ describe("tutor agent", () => {
         id: "concept_attention",
         name: "Attention",
         description: "Token weighting.",
-        sourceSpans: []
+        sourceAnchors: []
       }
     });
 

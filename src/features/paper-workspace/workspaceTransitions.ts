@@ -5,7 +5,12 @@ import type {
   KnowledgeCandidate,
   LearningInquiry
 } from "@/modules/inquiry/types";
-import type { SourceAnchor } from "@/modules/paper-analysis/types";
+import type {
+  AnalysisStageStatus,
+  PaperAnalysis,
+  RetryableAnalysisStage,
+  SourceAnchor
+} from "@/modules/paper-analysis/types";
 import type { AnalysisTab, WorkspaceState } from "./workspaceTypes";
 
 export interface SourceSelectionInput {
@@ -29,8 +34,26 @@ export function createSourceAnchor(input: SourceSelectionInput): SourceAnchor {
     blockId: input.blockId,
     startOffset: input.startOffset,
     endOffset: input.endOffset,
-    quote: input.blockText.slice(input.startOffset, input.endOffset),
+    selectedText: input.blockText.slice(input.startOffset, input.endOffset),
     ...(input.originId === undefined ? {} : { originId: input.originId })
+  };
+}
+
+export function replaceAnalysisStageStatus(
+  analysis: PaperAnalysis,
+  stage: RetryableAnalysisStage,
+  status: AnalysisStageStatus
+): PaperAnalysis {
+  let replaced = false;
+  const stageStatuses = analysis.stageStatuses.map((current) => {
+    if (current.stage !== stage) return current;
+    replaced = true;
+    return status;
+  });
+
+  return {
+    ...analysis,
+    stageStatuses: replaced ? stageStatuses : [...stageStatuses, status]
   };
 }
 

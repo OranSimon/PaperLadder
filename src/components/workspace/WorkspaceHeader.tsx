@@ -1,11 +1,13 @@
 import type { WorkspaceState } from "@/features/paper-workspace/workspaceTypes";
+import type { AnalysisMetadata } from "@/modules/paper-analysis/types";
 
 interface WorkspaceHeaderProps {
   title: string;
   status: WorkspaceState["status"];
+  metadata: AnalysisMetadata;
 }
 
-export function WorkspaceHeader({ title, status }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ title, status, metadata }: WorkspaceHeaderProps) {
   return (
     <header className="workspace-header">
       <button
@@ -20,6 +22,9 @@ export function WorkspaceHeader({ title, status }: WorkspaceHeaderProps) {
         {title}
       </p>
       <div className="workspace-utilities">
+        <span className="workspace-analysis-metadata">
+          {metadata.provider} · {metadata.model}
+        </span>
         <span className="workspace-status">{status}</span>
         <button type="button" disabled aria-label="Search paper coming soon">
           Search

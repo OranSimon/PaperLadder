@@ -1,8 +1,13 @@
 import { z } from "zod";
-import type { ArgumentNode } from "./types";
+import { paperStructureSchema, sourceAnchorSchema } from "@/modules/paper-structure/schemas";
 
+export { sourceAnchorSchema } from "@/modules/paper-structure/schemas";
+
+export const analysisBasisSchema = z.enum(["explicit_statement", "model_inference"]);
+export const analysisStageSchema = z.enum(["structure", "overview", "concepts", "arguments"]);
+export const retryableAnalysisStageSchema = z.enum(["overview", "concepts", "arguments"]);
 export const annotationTypeSchema = z.enum(["concept", "claim", "evidence"]);
-export const argumentNodeTypeSchema = z.enum([
+export const argumentNodeKindSchema = z.enum([
   "research_problem",
   "premise",
   "claim",
@@ -11,73 +16,70 @@ export const argumentNodeTypeSchema = z.enum([
   "conclusion",
   "limitation"
 ]);
-export const conceptCategorySchema = z.enum([
-  "core",
-  "methods",
-  "mathematical",
-  "experiments_metrics"
+export const argumentRelationTypeSchema = z.enum([
+  "SUPPORTS",
+  "JUSTIFIES",
+  "DERIVES_FROM",
+  "EVALUATES",
+  "QUALIFIES",
+  "CONTRADICTS"
 ]);
-export const conceptImportanceSchema = z.enum(["high", "medium", "supporting"]);
+export const conceptCategorySchema = z.enum([
+  "core_concept",
+  "method",
+  "mathematical_concept",
+  "metric",
+  "dataset",
+  "experimental_concept",
+  "other"
+]);
+export const conceptImportanceSchema = z.enum(["high", "medium", "low"]);
 
-export const sourceAnchorSchema = z
-  .object({
-    paperId: z.string().min(1),
-    sectionId: z.string().min(1),
-    blockId: z.string().min(1),
-    startOffset: z.number().int().nonnegative().optional(),
-    endOffset: z.number().int().nonnegative().optional(),
-    quote: z.string(),
-    originId: z.string().min(1).optional()
-  })
-  .refine(
-    (anchor) =>
-      anchor.startOffset === undefined ||
-      anchor.endOffset === undefined ||
-      anchor.endOffset >= anchor.startOffset,
-    { message: "endOffset must be greater than or equal to startOffset", path: ["endOffset"] }
-  );
-
-export const paperBlockSchema = z.object({
-  id: z.string().min(1),
-  kind: z.literal("paragraph"),
-  text: z.string()
+export const analysisProvenanceSchema = z.object({
+  sourceAnchors: z.array(sourceAnchorSchema).min(1),
+  basis: analysisBasisSchema,
+  confidence: z.number().min(0).max(1)
 });
 
-export const analyzedPaperSectionSchema = z.object({
+export const groundedAnalysisTextSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1),
-  blocks: z.array(paperBlockSchema),
-  conceptCount: z.number().int().nonnegative(),
-  claimCount: z.number().int().nonnegative()
+  text: z.string().min(1),
+  provenance: analysisProvenanceSchema
 });
 
-export const analysisItemSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  summary: z.string().min(1),
-  source: sourceAnchorSchema
+export const paperOverviewSchema = z.object({
+  objective: groundedAnalysisTextSchema,
+  researchQuestion: groundedAnalysisTextSchema,
+  coreContributions: z.array(groundedAnalysisTextSchema),
+  methodSummary: z.array(groundedAnalysisTextSchema),
+  mainFindings: z.array(groundedAnalysisTextSchema),
+  limitations: z.array(groundedAnalysisTextSchema)
 });
 
-export const argumentNodeSchema: z.ZodType<ArgumentNode> = z.lazy(() =>
-  z.object({
-    id: z.string().min(1),
-    type: argumentNodeTypeSchema,
-    title: z.string().min(1),
-    summary: z.string().min(1),
-    source: sourceAnchorSchema,
-    relation: z.string().min(1).optional(),
-    children: z.array(argumentNodeSchema)
-  })
-);
-
-export const paperConceptMentionSchema = z.object({
+export const paperConceptSchema = z.object({
   id: z.string().min(1),
-  conceptId: z.string().min(1).optional(),
-  name: z.string().min(1),
-  description: z.string().min(1),
+  canonicalName: z.string().min(1),
+  aliases: z.array(z.string().min(1)),
   category: conceptCategorySchema,
+  paperSpecificDescription: z.string().min(1),
   importance: conceptImportanceSchema,
-  source: sourceAnchorSchema
+  provenance: analysisProvenanceSchema
+});
+
+export const argumentNodeSchema = z.object({
+  id: z.string().min(1),
+  kind: argumentNodeKindSchema,
+  statement: z.string().min(1),
+  provenance: analysisProvenanceSchema
+});
+
+export const argumentRelationSchema = z.object({
+  id: z.string().min(1),
+  sourceNodeId: z.string().min(1),
+  targetNodeId: z.string().min(1),
+  type: argumentRelationTypeSchema,
+  explanation: z.string().min(1).optional(),
+  confidence: z.number().min(0).max(1)
 });
 
 export const paperAnnotationSchema = z.object({
@@ -91,25 +93,179 @@ export const paperAnnotationSchema = z.object({
   ])
 });
 
+export const analysisMetadataSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  generatedAt: z.string().datetime(),
+  pipelineVersion: z.string().min(1),
+  promptVersions: z.object({
+    overview: z.string().min(1),
+    concepts: z.string().min(1),
+    arguments: z.string().min(1)
+  }),
+  durationMs: z.number().nonnegative().optional(),
+  stageDurationsMs: z
+    .object({
+      overview: z.number().nonnegative().optional(),
+      concepts: z.number().nonnegative().optional(),
+      arguments: z.number().nonnegative().optional()
+    })
+    .optional()
+});
+
+export const analysisStageStatusSchema = z.object({
+  stage: analysisStageSchema,
+  status: z.enum(["pending", "running", "completed", "partial", "failed"]),
+  message: z.string().min(1).optional(),
+  retryable: z.boolean().optional()
+});
+
+export const groundingIssueSchema = z.object({
+  code: z.enum([
+    "UNKNOWN_PAPER",
+    "UNKNOWN_SECTION",
+    "UNKNOWN_BLOCK",
+    "BLOCK_SECTION_MISMATCH",
+    "INVALID_OFFSET",
+    "TEXT_MISMATCH",
+    "UNKNOWN_ARGUMENT_NODE",
+    "DUPLICATE_ID",
+    "EMPTY_REQUIRED_FIELD",
+    "MISSING_SOURCE"
+  ]),
+  path: z.string(),
+  message: z.string().min(1),
+  severity: z.enum(["warning", "error"])
+});
+
 export const paperAnalysisSchema = z.object({
   id: z.string().min(1),
   paperId: z.string().min(1),
-  document: z.object({
-    id: z.string().min(1),
-    title: z.string().min(1),
-    authors: z.array(z.string().min(1)),
-    year: z.number().int(),
-    venue: z.string(),
-    sections: z.array(analyzedPaperSectionSchema)
-  }),
-  overview: z.object({
-    researchQuestion: analysisItemSchema,
-    contributions: z.array(analysisItemSchema),
-    method: analysisItemSchema,
-    findings: z.array(analysisItemSchema),
-    limitations: z.array(analysisItemSchema)
-  }),
-  arguments: z.array(argumentNodeSchema),
-  concepts: z.array(paperConceptMentionSchema),
-  annotations: z.array(paperAnnotationSchema)
+  document: paperStructureSchema,
+  overview: paperOverviewSchema.nullable(),
+  concepts: z.array(paperConceptSchema),
+  argumentNodes: z.array(argumentNodeSchema),
+  argumentRelations: z.array(argumentRelationSchema),
+  annotations: z.array(paperAnnotationSchema),
+  metadata: analysisMetadataSchema,
+  stageStatuses: z.array(analysisStageStatusSchema),
+  validationWarnings: z.array(groundingIssueSchema)
 });
+
+export const rawSourceReferenceSchema = z
+  .object({
+    sectionId: z.string().min(1),
+    blockId: z.string().min(1),
+    startOffset: z.number().int().nonnegative().optional(),
+    endOffset: z.number().int().nonnegative().optional(),
+    selectedText: z.string().min(1).optional()
+  })
+  .strict();
+
+export const rawProvenanceSchema = z
+  .object({
+    sources: z.array(rawSourceReferenceSchema).min(1),
+    basis: analysisBasisSchema,
+    confidence: z.number().min(0).max(1)
+  })
+  .strict();
+
+const rawGroundedAnalysisTextSchema = z
+  .object({
+    text: z.string().min(1),
+    provenance: rawProvenanceSchema
+  })
+  .strict();
+
+export const rawOverviewOutputSchema = z
+  .object({
+    objective: rawGroundedAnalysisTextSchema,
+    researchQuestion: rawGroundedAnalysisTextSchema,
+    coreContributions: z.array(rawGroundedAnalysisTextSchema),
+    methodSummary: z.array(rawGroundedAnalysisTextSchema),
+    mainFindings: z.array(rawGroundedAnalysisTextSchema),
+    limitations: z.array(rawGroundedAnalysisTextSchema)
+  })
+  .strict();
+
+const rawConceptSchema = z
+  .object({
+    localId: z.string().min(1),
+    canonicalName: z.string().min(1),
+    aliases: z.array(z.string().min(1)),
+    category: conceptCategorySchema,
+    paperSpecificDescription: z.string().min(1),
+    importance: conceptImportanceSchema,
+    provenance: rawProvenanceSchema
+  })
+  .strict();
+
+export const rawConceptOutputSchema = z.object({ concepts: z.array(rawConceptSchema) }).strict();
+
+const rawArgumentNodeSchema = z
+  .object({
+    localId: z.string().min(1),
+    kind: argumentNodeKindSchema,
+    statement: z.string().min(1),
+    provenance: rawProvenanceSchema
+  })
+  .strict();
+
+const rawArgumentRelationSchema = z
+  .object({
+    localId: z.string().min(1),
+    sourceLocalId: z.string().min(1),
+    targetLocalId: z.string().min(1),
+    type: argumentRelationTypeSchema,
+    explanation: z.string().min(1).optional(),
+    confidence: z.number().min(0).max(1)
+  })
+  .strict();
+
+export const rawArgumentOutputSchema = z
+  .object({
+    nodes: z.array(rawArgumentNodeSchema),
+    relations: z.array(rawArgumentRelationSchema)
+  })
+  .strict();
+
+export const analysisStagePatchMetadataSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  generatedAt: z.string().datetime(),
+  durationMs: z.number().nonnegative(),
+  promptVersion: z.string().min(1)
+});
+
+const analysisStagePatchBaseShape = {
+  paperId: z.string().min(1),
+  status: analysisStageStatusSchema,
+  warnings: z.array(groundingIssueSchema),
+  annotations: z.array(paperAnnotationSchema),
+  metadata: analysisStagePatchMetadataSchema
+};
+
+export const analysisStagePatchSchema = z.discriminatedUnion("stage", [
+  z.object({
+    ...analysisStagePatchBaseShape,
+    stage: z.literal("overview"),
+    overview: paperOverviewSchema
+  }),
+  z.object({
+    ...analysisStagePatchBaseShape,
+    stage: z.literal("concepts"),
+    concepts: z.array(paperConceptSchema)
+  }),
+  z.object({
+    ...analysisStagePatchBaseShape,
+    stage: z.literal("arguments"),
+    argumentNodes: z.array(argumentNodeSchema),
+    argumentRelations: z.array(argumentRelationSchema)
+  })
+]);
+
+export type RawSourceReference = z.infer<typeof rawSourceReferenceSchema>;
+export type RawProvenance = z.infer<typeof rawProvenanceSchema>;
+export type RawOverviewOutput = z.infer<typeof rawOverviewOutputSchema>;
+export type RawConceptOutput = z.infer<typeof rawConceptOutputSchema>;
+export type RawArgumentOutput = z.infer<typeof rawArgumentOutputSchema>;

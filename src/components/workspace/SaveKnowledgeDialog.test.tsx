@@ -17,7 +17,7 @@ const inquiry: LearningInquiry = {
     blockId: "block_1",
     startOffset: 0,
     endOffset: 9,
-    quote: "Attention"
+    selectedText: "Attention"
   },
   answer: {
     summary: "Attention avoids sequential recurrence.",
@@ -31,7 +31,7 @@ const inquiry: LearningInquiry = {
       blockId: "block_1",
       startOffset: 0,
       endOffset: 9,
-      quote: "Attention"
+      selectedText: "Attention"
     }
   },
   tree: {} as LearningInquiry["tree"],
