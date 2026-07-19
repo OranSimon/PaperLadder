@@ -170,6 +170,7 @@ describe("workspace transitions", () => {
       status: "ready",
       paperText: "Attention removes recurrence.",
       analysis: null,
+      analysisSource: null,
       retryingAnalysisStage: null,
       activeSectionId: "section_1",
       activeTab: "overview",

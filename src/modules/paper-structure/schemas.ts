@@ -45,7 +45,8 @@ export const paperBlockSchema = z.object({
   sectionId: z.string().min(1),
   order: z.number().int().nonnegative(),
   kind: paperBlockKindSchema,
-  text: z.string().min(1)
+  text: z.string().min(1),
+  pageNumber: z.number().int().positive().optional()
 });
 
 export const paperSectionSchema = z.object({

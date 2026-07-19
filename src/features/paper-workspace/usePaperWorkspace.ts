@@ -12,6 +12,8 @@ import type {
   RetryableAnalysisStage,
   SourceAnchor
 } from "@/modules/paper-analysis/types";
+import type { PaperAnalysisErrorCode } from "@/modules/paper-analysis/errors";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
 import {
   defaultWorkspaceDependencies,
   PaperAnalysisClientError,
@@ -29,6 +31,16 @@ export interface StartInquiryInput {
   source: SourceAnchor;
 }
 
+export type AnalyzeSourceResult =
+  | { ok: true }
+  | { ok: false; aborted: true }
+  | {
+      ok: false;
+      code: PaperAnalysisErrorCode;
+      message?: string;
+      retryable: boolean;
+    };
+
 export interface UsePaperWorkspaceResult {
   state: WorkspaceState;
   activeInquiry: LearningInquiry | null;
@@ -36,6 +48,10 @@ export interface UsePaperWorkspaceResult {
   setPaperText(value: string): void;
   loadSamplePaper(): void;
   analyzePaper(): Promise<void>;
+  analyzeSource(
+    source: PaperAnalysisSource,
+    options?: { signal?: AbortSignal; beforeNavigate?(): Promise<boolean> }
+  ): Promise<AnalyzeSourceResult>;
   retryAnalysisStage(stage: RetryableAnalysisStage): Promise<boolean>;
   selectAnalysisItem(itemId: string, tab: AnalysisTab, source: SourceAnchor): void;
   focusSource(source: SourceAnchor): void;
@@ -61,6 +77,27 @@ function toErrorMessage(error: unknown): string {
 
 function analysisErrorMessage(error: unknown, fallback: string): string {
   return error instanceof PaperAnalysisClientError ? error.message : fallback;
+}
+
+function analysisFailure(error: unknown): {
+  code: PaperAnalysisErrorCode;
+  message: string;
+  retryable: boolean;
+} {
+  return error instanceof PaperAnalysisClientError
+    ? { code: error.code, message: error.message, retryable: error.retryable }
+    : {
+        code: "PROVIDER_UPSTREAM",
+        message: "Paper analysis could not be completed.",
+        retryable: false
+      };
+}
+
+function cancelledAnalysisResult(): {
+  ok: false;
+  aborted: true;
+} {
+  return { ok: false, aborted: true };
 }
 
 function stageFailureMessage(stage: RetryableAnalysisStage): string {
@@ -101,49 +138,80 @@ export function usePaperWorkspace(
     dispatch({ type: "paperTextChanged", value: samplePaperText });
   }, []);
 
-  const analyzePaper = useCallback(async () => {
-    const text = state.paperText;
-    const requestId = ++analysisRequestId.current;
-    retryRequestId.current += 1;
-    activeRetryStage.current = null;
-    inquiryRequestId.current += 1;
-    dispatch({ type: "analysisStarted" });
-    try {
-      const analysis = await dependencies.analysisClient.analyze(text);
-      if (requestId !== analysisRequestId.current || stateRef.current.paperText !== text) {
-        return;
-      }
-      dispatch({ type: "analysisSucceeded", analysis });
-    } catch (error) {
-      if (requestId !== analysisRequestId.current || stateRef.current.paperText !== text) {
-        return;
-      }
-      dispatch({
-        type: "analysisFailed",
-        message: analysisErrorMessage(error, "Paper analysis could not be completed.")
+  const analyzeSource = useCallback(
+    async (
+      source: PaperAnalysisSource,
+      options?: { signal?: AbortSignal; beforeNavigate?(): Promise<boolean> }
+    ): Promise<AnalyzeSourceResult> => {
+      if (options?.signal?.aborted) return cancelledAnalysisResult();
+      const requestId = ++analysisRequestId.current;
+      retryRequestId.current += 1;
+      activeRetryStage.current = null;
+      inquiryRequestId.current += 1;
+      dispatch({ type: "analysisStarted" });
+      let resolveAbort: ((value: null) => void) | undefined;
+      const abortPromise = new Promise<null>((resolve) => {
+        resolveAbort = resolve;
       });
-    }
-  }, [dependencies, state.paperText]);
+      const handleAbort = () => {
+        if (requestId === analysisRequestId.current) {
+          analysisRequestId.current += 1;
+          dispatch({ type: "analysisCancelled" });
+        }
+        resolveAbort?.(null);
+      };
+      options?.signal?.addEventListener("abort", handleAbort, { once: true });
+      try {
+        const analysisRequest = dependencies.analysisClient.analyze(source);
+        const analysis = options?.signal
+          ? await Promise.race([analysisRequest, abortPromise])
+          : await analysisRequest;
+        if (analysis === null) return cancelledAnalysisResult();
+        if (requestId !== analysisRequestId.current) return cancelledAnalysisResult();
+        if (options?.beforeNavigate && !(await options.beforeNavigate())) {
+          return cancelledAnalysisResult();
+        }
+        if (requestId !== analysisRequestId.current) return cancelledAnalysisResult();
+        dispatch({ type: "analysisSucceeded", analysis, source });
+        return { ok: true };
+      } catch (error) {
+        if (requestId !== analysisRequestId.current) return cancelledAnalysisResult();
+        const failure = analysisFailure(error);
+        dispatch({
+          type: "analysisFailed",
+          message: failure.message
+        });
+        return { ok: false, ...failure };
+      } finally {
+        options?.signal?.removeEventListener("abort", handleAbort);
+      }
+    },
+    [dependencies]
+  );
+
+  const analyzePaper = useCallback(async () => {
+    await analyzeSource({ kind: "raw_text", text: state.paperText });
+  }, [analyzeSource, state.paperText]);
 
   const retryAnalysisStage = useCallback(
     async (stage: RetryableAnalysisStage) => {
       if (activeRetryStage.current !== null && activeRetryStage.current !== stage) return false;
       const analysis = state.analysis;
-      if (analysis === null) return false;
+      const analysisSource = state.analysisSource;
+      if (analysis === null || analysisSource === null) return false;
       const stageStatus = analysis.stageStatuses.find((status) => status.stage === stage);
       if (stageStatus?.status !== "failed" || stageStatus.retryable !== true) return false;
 
-      const text = state.paperText;
       const paperId = analysis.paperId;
       const requestId = ++retryRequestId.current;
       activeRetryStage.current = stage;
       dispatch({ type: "analysisStageRetryStarted", stage });
       try {
-        const patch = await dependencies.analysisClient.retryStage(text, stage);
+        const patch = await dependencies.analysisClient.retryStage(analysisSource, stage);
         const currentAnalysis = stateRef.current.analysis;
         if (
           requestId !== retryRequestId.current ||
-          stateRef.current.paperText !== text ||
+          stateRef.current.analysisSource !== analysisSource ||
           currentAnalysis?.paperId !== paperId
         ) {
           return false;
@@ -165,7 +233,7 @@ export function usePaperWorkspace(
       } catch (error) {
         if (
           requestId !== retryRequestId.current ||
-          stateRef.current.paperText !== text ||
+          stateRef.current.analysisSource !== analysisSource ||
           stateRef.current.analysis?.paperId !== paperId
         ) {
           return false;
@@ -182,7 +250,7 @@ export function usePaperWorkspace(
         }
       }
     },
-    [dependencies, state.analysis, state.paperText]
+    [dependencies, state.analysis, state.analysisSource]
   );
 
   const selectAnalysisItem = useCallback(
@@ -330,6 +398,7 @@ export function usePaperWorkspace(
     setPaperText,
     loadSamplePaper,
     analyzePaper,
+    analyzeSource,
     retryAnalysisStage,
     selectAnalysisItem,
     focusSource,

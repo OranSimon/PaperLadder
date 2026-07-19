@@ -5,7 +5,7 @@ import {
   type PaperAnalysisErrorCode
 } from "@/modules/paper-analysis/errors";
 import type { AnalysisStagePatch, PaperAnalysis } from "@/modules/paper-analysis/types";
-import { analyzePaperText } from "@/server/use-cases/analyzePaperText";
+import { analyzePaper } from "@/server/use-cases/analyzePaper";
 import { retryPaperAnalysisStage } from "@/server/use-cases/retryPaperAnalysisStage";
 import {
   analysisErrorResponseSchema,
@@ -17,7 +17,7 @@ import {
 } from "@/server/use-cases/validation";
 
 export interface AnalysisRouteDependencies {
-  analyzePaperText(input: FullAnalysisRequest): Promise<PaperAnalysis>;
+  analyzePaper(input: FullAnalysisRequest): Promise<PaperAnalysis>;
   retryPaperAnalysisStage(input: StageAnalysisRequest): Promise<AnalysisStagePatch>;
 }
 
@@ -33,16 +33,26 @@ function invalidRequest(code: "INVALID_INPUT" | "PAPER_TOO_SHORT"): PaperAnalysi
 
 function parseRequestBody(body: unknown): FullAnalysisRequest | StageAnalysisRequest {
   const parsed = paperAnalysisRequestSchema.safeParse(body);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (parsed.data.source.kind === "raw_text" && parsed.data.source.text.length < 200) {
+      throw invalidRequest("PAPER_TOO_SHORT");
+    }
+    return parsed.data;
+  }
 
   if (
     typeof body === "object" &&
     body !== null &&
     "mode" in body &&
     (body.mode === "full" || body.mode === "stage") &&
-    "text" in body &&
-    typeof body.text === "string" &&
-    body.text.trim().length < 200
+    "source" in body &&
+    typeof body.source === "object" &&
+    body.source !== null &&
+    "kind" in body.source &&
+    body.source.kind === "raw_text" &&
+    "text" in body.source &&
+    typeof body.source.text === "string" &&
+    body.source.text.trim().length < 200
   ) {
     throw invalidRequest("PAPER_TOO_SHORT");
   }
@@ -117,7 +127,7 @@ function errorResponse(error: PaperAnalysisError): NextResponse {
 }
 
 export function createPostHandler(
-  dependencies: AnalysisRouteDependencies = { analyzePaperText, retryPaperAnalysisStage }
+  dependencies: AnalysisRouteDependencies = { analyzePaper, retryPaperAnalysisStage }
 ): (request: Request) => Promise<NextResponse> {
   return async function post(request: Request): Promise<NextResponse> {
     let body: unknown;
@@ -130,7 +140,7 @@ export function createPostHandler(
     try {
       const input = parseRequestBody(body);
       if (input.mode === "full") {
-        const analysis = await dependencies.analyzePaperText(input);
+        const analysis = await dependencies.analyzePaper(input);
         const response = fullAnalysisResponseSchema.safeParse({ kind: "full", analysis });
         if (!response.success) {
           throw new PaperAnalysisError(

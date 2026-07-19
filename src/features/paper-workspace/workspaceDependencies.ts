@@ -1,5 +1,7 @@
 import { MockInquiryAnswerProvider } from "@/modules/inquiry/mockInquiryAnswerProvider";
 import type { InquiryAnswerProvider } from "@/modules/inquiry/service";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
+import type { PaperAnalysisErrorCode } from "@/modules/paper-analysis/errors";
 import type {
   AnalysisStagePatch,
   PaperAnalysis,
@@ -15,12 +17,19 @@ import { makeId } from "@/modules/shared/ids";
 export { bundledSamplePaperText as samplePaperText } from "@/modules/paper-analysis/mockPaperAnalysisData";
 
 export interface PaperAnalysisClient {
-  analyze(text: string): Promise<PaperAnalysis>;
-  retryStage(text: string, stage: RetryableAnalysisStage): Promise<AnalysisStagePatch>;
+  analyze(source: PaperAnalysisSource): Promise<PaperAnalysis>;
+  retryStage(
+    source: PaperAnalysisSource,
+    stage: RetryableAnalysisStage
+  ): Promise<AnalysisStagePatch>;
 }
 
 export class PaperAnalysisClientError extends Error {
-  constructor(message: string) {
+  constructor(
+    public readonly code: PaperAnalysisErrorCode,
+    message: string,
+    public readonly retryable: boolean
+  ) {
     super(message);
     this.name = "PaperAnalysisClientError";
   }
@@ -40,7 +49,8 @@ export interface WorkspaceDependencies {
 async function postAnalysis(
   fetcher: PaperAnalysisFetch,
   body:
-    { mode: "full"; text: string } | { mode: "stage"; text: string; stage: RetryableAnalysisStage }
+    | { mode: "full"; source: PaperAnalysisSource }
+    | { mode: "stage"; source: PaperAnalysisSource; stage: RetryableAnalysisStage }
 ): Promise<unknown> {
   let response: Response;
   try {
@@ -50,7 +60,11 @@ async function postAnalysis(
       body: JSON.stringify(body)
     });
   } catch {
-    throw new PaperAnalysisClientError("Unable to reach the paper analysis service.");
+    throw new PaperAnalysisClientError(
+      "PROVIDER_UPSTREAM",
+      "Unable to reach the paper analysis service.",
+      true
+    );
   }
 
   if (!response.ok) {
@@ -58,19 +72,35 @@ async function postAnalysis(
     try {
       responseBody = await response.json();
     } catch {
-      throw new PaperAnalysisClientError("Paper analysis is temporarily unavailable.");
+      throw new PaperAnalysisClientError(
+        "PROVIDER_UPSTREAM",
+        "Paper analysis is temporarily unavailable.",
+        true
+      );
     }
     const errorResponse = analysisErrorResponseSchema.safeParse(responseBody);
     if (errorResponse.success) {
-      throw new PaperAnalysisClientError(publicAnalysisErrorMessage(errorResponse.data.error.code));
+      throw new PaperAnalysisClientError(
+        errorResponse.data.error.code,
+        publicAnalysisErrorMessage(errorResponse.data.error.code),
+        errorResponse.data.error.retryable
+      );
     }
-    throw new PaperAnalysisClientError("Paper analysis is temporarily unavailable.");
+    throw new PaperAnalysisClientError(
+      "PROVIDER_UPSTREAM",
+      "Paper analysis is temporarily unavailable.",
+      true
+    );
   }
 
   try {
     return await response.json();
   } catch {
-    throw new PaperAnalysisClientError("The paper analysis service returned an invalid response.");
+    throw new PaperAnalysisClientError(
+      "SCHEMA_VALIDATION",
+      "The paper analysis service returned an invalid response.",
+      false
+    );
   }
 }
 
@@ -108,7 +138,11 @@ function publicAnalysisErrorMessage(code: string): string {
 }
 
 function invalidResponse(): Error {
-  return new PaperAnalysisClientError("The paper analysis service returned an invalid response.");
+  return new PaperAnalysisClientError(
+    "SCHEMA_VALIDATION",
+    "The paper analysis service returned an invalid response.",
+    false
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -211,7 +245,8 @@ const documentContract = {
       sectionId: scalar,
       order: scalar,
       kind: scalar,
-      text: scalar
+      text: scalar,
+      pageNumber: scalar
     }
   ],
   parseWarnings: [{ code: scalar, message: scalar }],
@@ -294,8 +329,8 @@ function hasStrictStagePatchShape(response: unknown, stage: RetryableAnalysisSta
 
 export function createHttpPaperAnalysisClient(fetcher: PaperAnalysisFetch): PaperAnalysisClient {
   return {
-    async analyze(text) {
-      const response = await postAnalysis(fetcher, { mode: "full", text });
+    async analyze(source) {
+      const response = await postAnalysis(fetcher, { mode: "full", source });
       if (!hasStrictFullAnalysisShape(response)) throw invalidResponse();
       const parsed = fullAnalysisResponseSchema.safeParse(response);
       if (!parsed.success || parsed.data.analysis.paperId !== parsed.data.analysis.document.id) {
@@ -303,8 +338,8 @@ export function createHttpPaperAnalysisClient(fetcher: PaperAnalysisFetch): Pape
       }
       return parsed.data.analysis;
     },
-    async retryStage(text, stage) {
-      const response = await postAnalysis(fetcher, { mode: "stage", text, stage });
+    async retryStage(source, stage) {
+      const response = await postAnalysis(fetcher, { mode: "stage", source, stage });
       if (!hasStrictStagePatchShape(response, stage)) throw invalidResponse();
       const parsed = stageAnalysisResponseSchema.safeParse(response);
       if (

@@ -2,11 +2,12 @@
 
 import { readFile } from "node:fs/promises";
 import { describe, it } from "vitest";
+import { ExtractedDocumentIngestionService } from "@/modules/paper-ingestion/extractedDocumentIngestionService";
 import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
 import { validateSourceAnchor } from "@/modules/paper-structure/anchors";
 import type { AnalysisStage, PaperAnalysis } from "@/modules/paper-analysis/types";
 import { createPaperAnalysisProvider } from "@/server/analysisComposition";
-import { analyzePaperText } from "@/server/use-cases/analyzePaperText";
+import { analyzePaper } from "@/server/use-cases/analyzePaper";
 
 const liveEnabled = process.env.RUN_LIVE_DEEPSEEK_TESTS === "1";
 
@@ -41,10 +42,11 @@ describe.skipIf(!liveEnabled)("live DeepSeek analysis", () => {
       env: { ...process.env, PAPERLADDER_LLM_PROVIDER: "deepseek" }
     });
     const startedAt = Date.now();
-    const analysis = await analyzePaperText(
-      { mode: "full", text },
+    const analysis = await analyzePaper(
+      { mode: "full", source: { kind: "raw_text", text } },
       {
-        ingestionService: new RawTextIngestionService(),
+        rawTextIngestionService: new RawTextIngestionService(),
+        extractedDocumentIngestionService: new ExtractedDocumentIngestionService(),
         analysisProvider: composed.provider
       }
     );

@@ -1,5 +1,10 @@
 import { LLMInputBudgetError, assertWithinInputBudget } from "@/modules/llm/inputBudget";
 import { isLLMProviderError } from "@/modules/llm/errors";
+import {
+  ingestPaperAnalysisSource,
+  type PaperAnalysisSource
+} from "@/modules/paper-ingestion/analysisSource";
+import { ExtractedDocumentIngestionService } from "@/modules/paper-ingestion/extractedDocumentIngestionService";
 import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
 import type { PaperIngestionService } from "@/modules/paper-ingestion/types";
 import {
@@ -13,16 +18,33 @@ import type { PaperAnalysis, PaperAnalysisInput } from "@/modules/paper-analysis
 import { createPaperAnalysisProvider } from "@/server/analysisComposition";
 import { fullAnalysisRequestSchema, type FullAnalysisRequest } from "./validation";
 
-export interface AnalyzePaperTextDependencies {
-  ingestionService: PaperIngestionService;
+export interface AnalyzePaperDependencies {
+  rawTextIngestionService: PaperIngestionService;
+  extractedDocumentIngestionService: ExtractedDocumentIngestionService;
   analysisProvider: PaperAnalysisProvider;
 }
 
-export function defaultAnalysisDependencies(): AnalyzePaperTextDependencies {
+export function defaultAnalysisDependencies(): AnalyzePaperDependencies {
   return {
-    ingestionService: new RawTextIngestionService(),
+    rawTextIngestionService: new RawTextIngestionService(),
+    extractedDocumentIngestionService: new ExtractedDocumentIngestionService(),
     analysisProvider: createPaperAnalysisProvider().provider
   };
+}
+
+export function analysisIngestionServices(dependencies?: AnalyzePaperDependencies): {
+  rawText: PaperIngestionService;
+  extractedDocument: ExtractedDocumentIngestionService;
+} {
+  return {
+    rawText: dependencies?.rawTextIngestionService ?? new RawTextIngestionService(),
+    extractedDocument:
+      dependencies?.extractedDocumentIngestionService ?? new ExtractedDocumentIngestionService()
+  };
+}
+
+export function analysisProvider(dependencies?: AnalyzePaperDependencies): PaperAnalysisProvider {
+  return dependencies?.analysisProvider ?? createPaperAnalysisProvider().provider;
 }
 
 function invalidInput(message: string): PaperAnalysisError {
@@ -31,14 +53,28 @@ function invalidInput(message: string): PaperAnalysisError {
 
 export function parseFullAnalysisInput(input: unknown): FullAnalysisRequest {
   const parsed = fullAnalysisRequestSchema.safeParse(input);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (parsed.data.source.kind === "raw_text" && parsed.data.source.text.length < 200) {
+      throw new PaperAnalysisError(
+        "PAPER_TOO_SHORT",
+        "Paste at least 200 characters of paper text.",
+        { retryable: false }
+      );
+    }
+    return parsed.data;
+  }
 
   if (
     typeof input === "object" &&
     input !== null &&
-    "text" in input &&
-    typeof input.text === "string" &&
-    input.text.trim().length < 200
+    "source" in input &&
+    typeof input.source === "object" &&
+    input.source !== null &&
+    "kind" in input.source &&
+    input.source.kind === "raw_text" &&
+    "text" in input.source &&
+    typeof input.source.text === "string" &&
+    input.source.text.trim().length < 200
   ) {
     throw new PaperAnalysisError(
       "PAPER_TOO_SHORT",
@@ -65,12 +101,11 @@ export function assertPaperInputBudget(text: string): void {
 }
 
 export async function ingestAnalysisPaper(
-  text: string,
-  ingestionService: PaperIngestionService
+  source: PaperAnalysisSource,
+  services: ReturnType<typeof analysisIngestionServices>
 ): Promise<PaperAnalysisInput> {
   try {
-    const paper = await ingestionService.ingest({ kind: "raw_text", text });
-    return { paper, originalText: text };
+    return await ingestPaperAnalysisSource(source, services);
   } catch {
     throw new PaperAnalysisError(
       "STRUCTURE_FAILURE",
@@ -161,20 +196,19 @@ function validateFullResult(result: unknown, input: PaperAnalysisInput): PaperAn
   return parsed.data;
 }
 
-export async function analyzePaperText(
+export async function analyzePaper(
   input: FullAnalysisRequest,
-  dependencies?: AnalyzePaperTextDependencies
+  dependencies?: AnalyzePaperDependencies
 ): Promise<PaperAnalysis> {
   const parsed = parseFullAnalysisInput(input);
-  assertPaperInputBudget(parsed.text);
-  const resolvedDependencies = dependencies ?? defaultAnalysisDependencies();
   const analysisInput = await ingestAnalysisPaper(
-    parsed.text,
-    resolvedDependencies.ingestionService
+    parsed.source,
+    analysisIngestionServices(dependencies)
   );
+  assertPaperInputBudget(analysisInput.originalText);
 
   try {
-    const result = await resolvedDependencies.analysisProvider.analyze(analysisInput);
+    const result = await analysisProvider(dependencies).analyze(analysisInput);
     return validateFullResult(result, analysisInput);
   } catch (error) {
     throw toSafeAnalysisError(error);

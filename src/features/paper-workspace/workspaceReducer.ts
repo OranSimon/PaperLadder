@@ -12,6 +12,7 @@ export const initialWorkspaceState: WorkspaceState = {
   status: "idle",
   paperText: "",
   analysis: null,
+  analysisSource: null,
   retryingAnalysisStage: null,
   activeSectionId: null,
   activeTab: "overview",
@@ -47,12 +48,18 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         status: analysis === null ? "idle" : "ready",
         paperText: action.value,
         analysis,
+        analysisSource:
+          state.mode === "import" && state.analysisSource?.kind === "raw_text"
+            ? null
+            : state.analysisSource,
         retryingAnalysisStage: null,
         error: null
       };
     }
     case "analysisStarted":
       return { ...state, status: "analyzing", error: null };
+    case "analysisCancelled":
+      return { ...state, status: state.analysis === null ? "idle" : "ready", error: null };
     case "analysisSucceeded":
       return {
         ...initialWorkspaceState,
@@ -60,6 +67,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         status: "ready",
         paperText: state.paperText,
         analysis: action.analysis,
+        analysisSource: action.source,
         activeSectionId: action.analysis.document.sections[0]?.id ?? null
       };
     case "analysisFailed":

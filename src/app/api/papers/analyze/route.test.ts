@@ -3,6 +3,7 @@ import { syntheticPaperText } from "@/modules/paper-analysis/__fixtures__/synthe
 import { PaperAnalysisError } from "@/modules/paper-analysis/errors";
 import { MockPaperAnalysisProvider } from "@/modules/paper-analysis/mockPaperAnalysisProvider";
 import type { PaperAnalysis, AnalysisStagePatch } from "@/modules/paper-analysis/types";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
 import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
 import {
   fullAnalysisResponseSchema,
@@ -18,6 +19,24 @@ const privateMarkers = [
   "private-raw-response",
   syntheticPaperText
 ];
+
+const rawSource = { kind: "raw_text" as const, text: syntheticPaperText };
+const extractedSource: PaperAnalysisSource = {
+  kind: "extracted_document",
+  document: {
+    fileName: "paper.pdf",
+    mimeType: "application/pdf",
+    pageCount: 1,
+    pages: [
+      {
+        pageNumber: 1,
+        blocks: [{ kind: "text", text: syntheticPaperText }]
+      }
+    ],
+    warnings: [],
+    metadata: { provider: "mock", model: "mock-ocr", durationMs: 12 }
+  }
+};
 
 async function makeFixtures(): Promise<{
   analysis: PaperAnalysis;
@@ -52,19 +71,32 @@ function assertRedacted(serialized: string): void {
 describe("POST /api/papers/analyze", () => {
   it("returns a response-schema-validated full analysis", async () => {
     const { analysis } = await makeFixtures();
-    const analyzePaperText = vi.fn(async () => analysis);
+    const analyzePaper = vi.fn(async () => analysis);
     const retryPaperAnalysisStage = vi.fn<() => Promise<AnalysisStagePatch>>();
 
     const response = await createPostHandler({
-      analyzePaperText,
+      analyzePaper,
       retryPaperAnalysisStage
-    })(request({ mode: "full", text: syntheticPaperText }));
+    })(request({ mode: "full", source: rawSource }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(fullAnalysisResponseSchema.parse(body)).toEqual({ kind: "full", analysis });
-    expect(analyzePaperText).toHaveBeenCalledWith({ mode: "full", text: syntheticPaperText });
+    expect(analyzePaper).toHaveBeenCalledWith({ mode: "full", source: rawSource });
     expect(retryPaperAnalysisStage).not.toHaveBeenCalled();
+  });
+
+  it("passes the exact extracted source to full analysis", async () => {
+    const { analysis } = await makeFixtures();
+    const analyzePaper = vi.fn(async () => analysis);
+
+    const response = await createPostHandler({
+      analyzePaper,
+      retryPaperAnalysisStage: vi.fn()
+    })(request({ mode: "full", source: extractedSource }));
+
+    expect(response.status).toBe(200);
+    expect(analyzePaper).toHaveBeenCalledWith({ mode: "full", source: extractedSource });
   });
 
   it("returns useful partial analysis with HTTP 200", async () => {
@@ -87,9 +119,9 @@ describe("POST /api/papers/analyze", () => {
     };
 
     const response = await createPostHandler({
-      analyzePaperText: async () => partial,
+      analyzePaper: async () => partial,
       retryPaperAnalysisStage: vi.fn()
-    })(request({ mode: "full", text: syntheticPaperText }));
+    })(request({ mode: "full", source: rawSource }));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ kind: "full", analysis: partial });
@@ -97,41 +129,64 @@ describe("POST /api/papers/analyze", () => {
 
   it("routes a stage retry only to the selected stage use case", async () => {
     const { patch } = await makeFixtures();
-    const analyzePaperText = vi.fn<() => Promise<PaperAnalysis>>();
+    const analyzePaper = vi.fn<() => Promise<PaperAnalysis>>();
     const retryPaperAnalysisStage = vi.fn(async () => patch);
 
     const response = await createPostHandler({
-      analyzePaperText,
+      analyzePaper,
       retryPaperAnalysisStage
-    })(request({ mode: "stage", text: syntheticPaperText, stage: "arguments" }));
+    })(request({ mode: "stage", source: rawSource, stage: "arguments" }));
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(stageAnalysisResponseSchema.parse(body)).toEqual({ kind: "stage", patch });
     expect(retryPaperAnalysisStage).toHaveBeenCalledWith({
       mode: "stage",
-      text: syntheticPaperText,
+      source: rawSource,
       stage: "arguments"
     });
-    expect(analyzePaperText).not.toHaveBeenCalled();
+    expect(analyzePaper).not.toHaveBeenCalled();
+  });
+
+  it("passes the exact extracted source to a stage retry", async () => {
+    const { patch } = await makeFixtures();
+    const retryPaperAnalysisStage = vi.fn(async () => patch);
+
+    const response = await createPostHandler({
+      analyzePaper: vi.fn(),
+      retryPaperAnalysisStage
+    })(request({ mode: "stage", source: extractedSource, stage: "arguments" }));
+
+    expect(response.status).toBe(200);
+    expect(retryPaperAnalysisStage).toHaveBeenCalledWith({
+      mode: "stage",
+      source: extractedSource,
+      stage: "arguments"
+    });
   });
 
   it.each([
-    ["missing mode", { text: syntheticPaperText }, "INVALID_INPUT"],
-    [
-      "unknown stage",
-      { mode: "stage", text: syntheticPaperText, stage: "structure" },
-      "INVALID_INPUT"
-    ],
+    ["missing mode", { source: rawSource }, "INVALID_INPUT"],
+    ["unknown stage", { mode: "stage", source: rawSource, stage: "structure" }, "INVALID_INPUT"],
     [
       "unknown field",
-      { mode: "full", text: syntheticPaperText, apiKey: "fake-server-key" },
+      { mode: "full", source: rawSource, apiKey: "fake-server-key" },
       "INVALID_INPUT"
     ],
-    ["too-short paper", { mode: "full", text: "short paper" }, "PAPER_TOO_SHORT"]
+    [
+      "unknown source field",
+      { mode: "full", source: { ...rawSource, apiKey: "fake-server-key" } },
+      "INVALID_INPUT"
+    ],
+    ["legacy top-level text", { mode: "full", text: syntheticPaperText }, "INVALID_INPUT"],
+    [
+      "too-short paper",
+      { mode: "full", source: { kind: "raw_text", text: "short paper" } },
+      "PAPER_TOO_SHORT"
+    ]
   ])("returns 400 for %s", async (_label, body, code) => {
     const response = await createPostHandler({
-      analyzePaperText: vi.fn(),
+      analyzePaper: vi.fn(),
       retryPaperAnalysisStage: vi.fn()
     })(request(body));
     const serialized = await response.text();
@@ -143,7 +198,7 @@ describe("POST /api/papers/analyze", () => {
   });
 
   it("returns a safe 400 for malformed JSON without invoking a use case", async () => {
-    const analyzePaperText = vi.fn();
+    const analyzePaper = vi.fn();
     const retryPaperAnalysisStage = vi.fn();
     const malformedRequest = new Request("http://localhost/api/papers/analyze", {
       method: "POST",
@@ -152,7 +207,7 @@ describe("POST /api/papers/analyze", () => {
     });
 
     const response = await createPostHandler({
-      analyzePaperText,
+      analyzePaper,
       retryPaperAnalysisStage
     })(malformedRequest);
     const serialized = await response.text();
@@ -161,7 +216,7 @@ describe("POST /api/papers/analyze", () => {
     expect(JSON.parse(serialized)).toMatchObject({
       error: { code: "INVALID_INPUT", retryable: false }
     });
-    expect(analyzePaperText).not.toHaveBeenCalled();
+    expect(analyzePaper).not.toHaveBeenCalled();
     expect(retryPaperAnalysisStage).not.toHaveBeenCalled();
     assertRedacted(serialized);
   });
@@ -196,11 +251,11 @@ describe("POST /api/papers/analyze", () => {
       }
     );
     const response = await createPostHandler({
-      analyzePaperText: async () => {
+      analyzePaper: async () => {
         throw unsafeError;
       },
       retryPaperAnalysisStage: vi.fn()
-    })(request({ mode: "full", text: syntheticPaperText }));
+    })(request({ mode: "full", source: rawSource }));
     const serialized = await response.text();
     const body = JSON.parse(serialized);
 
@@ -213,11 +268,11 @@ describe("POST /api/papers/analyze", () => {
 
   it("maps unknown server errors to a safe upstream response", async () => {
     const response = await createPostHandler({
-      analyzePaperText: async () => {
+      analyzePaper: async () => {
         throw new Error("private-raw-response private-chain-of-thought");
       },
       retryPaperAnalysisStage: vi.fn()
-    })(request({ mode: "full", text: syntheticPaperText }));
+    })(request({ mode: "full", source: rawSource }));
     const serialized = await response.text();
 
     expect(response.status).toBe(502);
@@ -233,14 +288,14 @@ describe("POST /api/papers/analyze", () => {
 
   it("rejects malformed successful output at the HTTP boundary", async () => {
     const response = await createPostHandler({
-      analyzePaperText: async () =>
+      analyzePaper: async () =>
         ({
           paperId: "paper_invalid",
           raw: "private-raw-response",
           reasoning_content: "private-chain-of-thought"
         }) as never,
       retryPaperAnalysisStage: vi.fn()
-    })(request({ mode: "full", text: syntheticPaperText }));
+    })(request({ mode: "full", source: rawSource }));
     const serialized = await response.text();
 
     expect(response.status).toBe(502);
@@ -253,7 +308,7 @@ describe("POST /api/papers/analyze", () => {
   it("returns a safe 502 when a stage patch status contradicts the requested stage", async () => {
     const { patch } = await makeFixtures();
     const response = await createPostHandler({
-      analyzePaperText: vi.fn(),
+      analyzePaper: vi.fn(),
       retryPaperAnalysisStage: async () =>
         ({
           ...patch,
@@ -261,7 +316,7 @@ describe("POST /api/papers/analyze", () => {
           raw: "private-raw-response",
           reasoning_content: "private-chain-of-thought"
         }) as never
-    })(request({ mode: "stage", text: syntheticPaperText, stage: "arguments" }));
+    })(request({ mode: "stage", source: rawSource, stage: "arguments" }));
     const serialized = await response.text();
 
     expect(response.status).toBe(502);

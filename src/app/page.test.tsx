@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ExtractedDocument } from "@/modules/document-extraction/types";
 import { MockPaperAnalysisProvider } from "@/modules/paper-analysis/mockPaperAnalysisProvider";
 import type { PaperAnalysis } from "@/modules/paper-analysis/types";
 import type { PaperStructure } from "@/modules/paper-structure/types";
@@ -62,6 +63,94 @@ const paper: PaperStructure = {
   createdAt: "2026-01-01T00:00:00.000Z"
 };
 
+const extractedDocument: ExtractedDocument = {
+  fileName: "uploaded.pdf",
+  mimeType: "application/pdf",
+  pageCount: 1,
+  pages: [
+    {
+      pageNumber: 1,
+      blocks: [{ kind: "text", text: "Attention removes recurrence." }]
+    }
+  ],
+  warnings: [],
+  metadata: { provider: "mock", model: "mock-ocr", durationMs: 12 }
+};
+
+class PageXmlHttpRequest extends EventTarget {
+  readonly upload = new EventTarget();
+  method: string | null = null;
+  url: string | null = null;
+  body: Document | XMLHttpRequestBodyInit | null = null;
+  status = 0;
+  responseText = "";
+
+  open(method: string, url: string): void {
+    this.method = method;
+    this.url = url;
+  }
+
+  send(body?: Document | XMLHttpRequestBodyInit | null): void {
+    this.body = body ?? null;
+  }
+
+  abort(): void {
+    this.dispatchEvent(new Event("abort"));
+  }
+
+  complete(document: ExtractedDocument): void {
+    this.status = 200;
+    this.responseText = JSON.stringify({ kind: "extracted_document", document });
+    this.dispatchEvent(new Event("load"));
+  }
+
+  fail(status: number, code: string, retryable: boolean): void {
+    this.status = status;
+    this.responseText = JSON.stringify({
+      error: { code, message: "private server marker", retryable }
+    });
+    this.dispatchEvent(new Event("load"));
+  }
+}
+
+function mockExtractionRequests(): PageXmlHttpRequest[] {
+  const requests: PageXmlHttpRequest[] = [];
+  vi.stubGlobal(
+    "XMLHttpRequest",
+    vi.fn(function () {
+      const request = new PageXmlHttpRequest();
+      requests.push(request);
+      return request;
+    })
+  );
+  return requests;
+}
+
+function mockPaintFrames() {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    vi.fn((callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    })
+  );
+
+  return {
+    pending: () => frames.length,
+    async crossBoundary() {
+      for (let frame = 0; frame < 2; frame += 1) {
+        await act(async () => {
+          const callback = frames.shift();
+          if (!callback) throw new Error("Expected a queued animation frame.");
+          callback(frame);
+          await Promise.resolve();
+        });
+      }
+    }
+  };
+}
+
 interface MockAnalysisRequestOptions {
   failedArguments?: boolean;
   reverseArgumentNodes?: boolean;
@@ -101,13 +190,28 @@ function mockAnalysisRequests(options: MockAnalysisRequestOptions = {}) {
     if (url === "/api/papers/analyze") {
       expect(init?.method).toBe("POST");
       const request = JSON.parse(String(init?.body)) as
-        | { mode: "full"; text: string }
-        | { mode: "stage"; stage: "overview" | "concepts" | "arguments"; text: string };
+        | {
+            mode: "full";
+            source:
+              | { kind: "raw_text"; text: string }
+              | { kind: "extracted_document"; document: ExtractedDocument };
+          }
+        | {
+            mode: "stage";
+            stage: "overview" | "concepts" | "arguments";
+            source:
+              | { kind: "raw_text"; text: string }
+              | { kind: "extracted_document"; document: ExtractedDocument };
+          };
+      const originalText =
+        request.source.kind === "raw_text"
+          ? request.source.text
+          : request.source.document.pages
+              .flatMap((page) => page.blocks)
+              .map((block) => block.text)
+              .join("\n");
       if (request.mode === "stage") {
-        const patch = await provider.analyzeStage(
-          { paper, originalText: request.text },
-          request.stage
-        );
+        const patch = await provider.analyzeStage({ paper, originalText }, request.stage);
         return {
           ok: true,
           status: 200,
@@ -115,7 +219,7 @@ function mockAnalysisRequests(options: MockAnalysisRequestOptions = {}) {
         };
       }
 
-      let analysis = enrichAnalysis(await provider.analyze({ paper, originalText: request.text }));
+      let analysis = enrichAnalysis(await provider.analyze({ paper, originalText }));
       if (options.reverseArgumentNodes) {
         analysis = { ...analysis, argumentNodes: [...analysis.argumentNodes].reverse() };
       }
@@ -176,6 +280,14 @@ describe("HomePage", () => {
   it("starts with paper import controls instead of the ladder dashboard", () => {
     render(<HomePage />);
 
+    expect(screen.getByRole("tab", { name: "Paste text" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByRole("tab", { name: "Upload PDF" })).toHaveAttribute(
+      "aria-selected",
+      "false"
+    );
     expect(screen.getByRole("button", { name: "Analyze paper" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Load sample paper" })).toBeEnabled();
     expect(screen.getByText("Understand the paper. Capture how you learned it.")).toBeTruthy();
@@ -184,7 +296,6 @@ describe("HomePage", () => {
         "If this PaperLadder instance uses DeepSeek, submitting sends the pasted paper text to DeepSeek for analysis. API credentials remain on the server."
       )
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "PDF support coming soon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "arXiv support coming soon" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "DOI support coming soon" })).toBeDisabled();
 
@@ -192,6 +303,165 @@ describe("HomePage", () => {
     expect(screen.queryByText(/familiarity/i)).toBeNull();
     expect(screen.queryByText(/tutor/i)).toBeNull();
     expect(screen.queryByText(/review cards/i)).toBeNull();
+  });
+
+  it("composes the PDF controller into the import workspace", () => {
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole("tab", { name: "Upload PDF" }));
+
+    expect(screen.getByLabelText("PDF file")).toHaveAttribute("accept", ".pdf,application/pdf");
+    expect(screen.getByRole("button", { name: "Upload and analyze PDF" })).toBeEnabled();
+    expect(screen.getByLabelText("Paste paper text")).not.toBeVisible();
+  });
+
+  it("extracts a PDF, analyzes the extracted document, and opens the reader", async () => {
+    const extractionRequests = mockExtractionRequests();
+    const fetchMock = mockAnalysisRequests();
+    const file = new File(["pdf"], "uploaded.pdf", { type: "application/pdf" });
+    render(<HomePage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Upload PDF" }));
+    fireEvent.change(screen.getByLabelText("PDF file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload and analyze PDF" }));
+
+    await waitFor(() => expect(extractionRequests).toHaveLength(1));
+    expect(extractionRequests[0].method).toBe("POST");
+    expect(extractionRequests[0].url).toBe("/api/papers/extract");
+    expect(Array.from((extractionRequests[0].body as FormData).entries())).toEqual([
+      ["file", file]
+    ]);
+
+    await act(async () => {
+      extractionRequests[0].upload.dispatchEvent(new Event("load"));
+      extractionRequests[0].complete(extractedDocument);
+    });
+
+    expect(await screen.findByRole("article", { name: "Paper reader" })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      mode: "full",
+      source: { kind: "extracted_document", document: extractedDocument }
+    });
+  });
+
+  it("renders and announces Validating before validation and preserves upload history on OCR failure", async () => {
+    const paint = mockPaintFrames();
+    const extractionRequests = mockExtractionRequests();
+    const file = new File(["pdf"], "failed.pdf", { type: "application/pdf" });
+    const { container } = render(<HomePage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Upload PDF" }));
+    fireEvent.change(screen.getByLabelText("PDF file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload and analyze PDF" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Validating is in progress.");
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(extractionRequests).toHaveLength(0);
+    expect(paint.pending()).toBe(1);
+
+    await paint.crossBoundary();
+    expect(extractionRequests).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Uploading PDF is in progress.");
+
+    act(() => extractionRequests[0].upload.dispatchEvent(new Event("load")));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Extracting text with OCR is in progress."
+    );
+    act(() => extractionRequests[0].fail(504, "PROVIDER_TIMEOUT", true));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "PDF extraction timed out. Try again."
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Import stopped.");
+    expect(container.querySelector('[data-state="active"]')).toBeNull();
+    expect(screen.getByText("Validating").closest("li")).toHaveAttribute("data-state", "complete");
+    expect(screen.getByText("Uploading PDF").closest("li")).toHaveAttribute(
+      "data-state",
+      "complete"
+    );
+    expect(screen.getByText("Extracting text with OCR").closest("li")).toHaveAttribute(
+      "data-state",
+      "pending"
+    );
+  });
+
+  it("renders and announces Ready before navigating to the reader", async () => {
+    const paint = mockPaintFrames();
+    const extractionRequests = mockExtractionRequests();
+    mockAnalysisRequests();
+    const file = new File(["pdf"], "uploaded.pdf", { type: "application/pdf" });
+    render(<HomePage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Upload PDF" }));
+    fireEvent.change(screen.getByLabelText("PDF file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload and analyze PDF" }));
+    await paint.crossBoundary();
+
+    await act(async () => {
+      extractionRequests[0].upload.dispatchEvent(new Event("load"));
+      extractionRequests[0].complete(extractedDocument);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Import ready."));
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("Ready").closest("li")).toHaveAttribute("data-state", "complete");
+    expect(screen.queryByRole("article", { name: "Paper reader" })).toBeNull();
+    expect(paint.pending()).toBe(1);
+
+    await paint.crossBoundary();
+    expect(await screen.findByRole("article", { name: "Paper reader" })).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("retains metadata and completed OCR phases after a non-retryable analysis failure", async () => {
+    const paint = mockPaintFrames();
+    const extractionRequests = mockExtractionRequests();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "PAPER_TOO_LARGE",
+              message: "private server marker",
+              retryable: false
+            }
+          },
+          { status: 413 }
+        )
+      )
+    );
+    const file = new File([new Uint8Array(1024)], "retained.pdf", {
+      type: "application/pdf"
+    });
+    const { container } = render(<HomePage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Upload PDF" }));
+    fireEvent.change(screen.getByLabelText("PDF file"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload and analyze PDF" }));
+    await paint.crossBoundary();
+    await act(async () => {
+      extractionRequests[0].upload.dispatchEvent(new Event("load"));
+      extractionRequests[0].complete(extractedDocument);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The paper exceeds the maximum analysis input size."
+    );
+    expect(screen.getByRole("alert")).toHaveAttribute("data-error-code", "PAPER_TOO_LARGE");
+    expect(screen.getByText("retained.pdf")).toBeVisible();
+    expect(screen.getByText("1 KB")).toBeVisible();
+    expect(screen.getByText("1 page")).toBeVisible();
+    expect(container.querySelectorAll('[data-state="complete"]')).toHaveLength(3);
+    expect(container.querySelector('[data-state="active"]')).toBeNull();
+    expect(screen.getByText("Analyzing paper").closest("li")).toHaveAttribute(
+      "data-state",
+      "pending"
+    );
+    expect(screen.getByRole("button", { name: "Choose a different PDF" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose PDF" })).toBeEnabled();
   });
 
   it("renders the three workspace landmarks after successful analysis", async () => {
@@ -351,8 +621,12 @@ describe("HomePage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const requests = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(requests).toEqual([
-      { mode: "full", text: paperText },
-      { mode: "stage", text: paperText, stage: "arguments" }
+      { mode: "full", source: { kind: "raw_text", text: paperText } },
+      {
+        mode: "stage",
+        source: { kind: "raw_text", text: paperText },
+        stage: "arguments"
+      }
     ]);
   });
 

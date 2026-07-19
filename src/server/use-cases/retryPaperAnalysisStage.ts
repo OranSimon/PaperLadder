@@ -2,24 +2,39 @@ import { PaperAnalysisError } from "@/modules/paper-analysis/errors";
 import { analysisStagePatchSchema } from "@/modules/paper-analysis/schemas";
 import type { AnalysisStagePatch } from "@/modules/paper-analysis/types";
 import {
+  analysisIngestionServices,
+  analysisProvider,
   assertPaperInputBudget,
-  defaultAnalysisDependencies,
   ingestAnalysisPaper,
   toSafeAnalysisError,
-  type AnalyzePaperTextDependencies
-} from "./analyzePaperText";
+  type AnalyzePaperDependencies
+} from "./analyzePaper";
 import { stageAnalysisRequestSchema, type StageAnalysisRequest } from "./validation";
 
 function parseStageAnalysisInput(input: unknown): StageAnalysisRequest {
   const parsed = stageAnalysisRequestSchema.safeParse(input);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (parsed.data.source.kind === "raw_text" && parsed.data.source.text.length < 200) {
+      throw new PaperAnalysisError(
+        "PAPER_TOO_SHORT",
+        "Paste at least 200 characters of paper text.",
+        { retryable: false }
+      );
+    }
+    return parsed.data;
+  }
 
   if (
     typeof input === "object" &&
     input !== null &&
-    "text" in input &&
-    typeof input.text === "string" &&
-    input.text.trim().length < 200
+    "source" in input &&
+    typeof input.source === "object" &&
+    input.source !== null &&
+    "kind" in input.source &&
+    input.source.kind === "raw_text" &&
+    "text" in input.source &&
+    typeof input.source.text === "string" &&
+    input.source.text.trim().length < 200
   ) {
     throw new PaperAnalysisError(
       "PAPER_TOO_SHORT",
@@ -70,21 +85,17 @@ function validateStagePatch(
 
 export async function retryPaperAnalysisStage(
   input: StageAnalysisRequest,
-  dependencies?: AnalyzePaperTextDependencies
+  dependencies?: AnalyzePaperDependencies
 ): Promise<AnalysisStagePatch> {
   const parsed = parseStageAnalysisInput(input);
-  assertPaperInputBudget(parsed.text);
-  const resolvedDependencies = dependencies ?? defaultAnalysisDependencies();
   const analysisInput = await ingestAnalysisPaper(
-    parsed.text,
-    resolvedDependencies.ingestionService
+    parsed.source,
+    analysisIngestionServices(dependencies)
   );
+  assertPaperInputBudget(analysisInput.originalText);
 
   try {
-    const result = await resolvedDependencies.analysisProvider.analyzeStage(
-      analysisInput,
-      parsed.stage
-    );
+    const result = await analysisProvider(dependencies).analyzeStage(analysisInput, parsed.stage);
     return validateStagePatch(result, analysisInput.paper.id, parsed.stage);
   } catch (error) {
     throw toSafeAnalysisError(error);

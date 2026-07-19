@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ExtractedDocument } from "@/modules/document-extraction/types";
 import type { InquiryAnswer } from "@/modules/inquiry/types";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
 import type {
   AnalysisStagePatch,
   PaperAnalysis,
@@ -8,6 +10,7 @@ import type {
 } from "@/modules/paper-analysis/types";
 import {
   createHttpPaperAnalysisClient,
+  PaperAnalysisClientError,
   type WorkspaceDependencies
 } from "../workspaceDependencies";
 import { usePaperWorkspace } from "../usePaperWorkspace";
@@ -29,6 +32,24 @@ const source: SourceAnchor = {
 };
 
 const paperText = "Paper source text with enough detail for a grounded analysis request.";
+
+function rawTextSource(text: string) {
+  return { kind: "raw_text" as const, text };
+}
+
+const extractedDocument: ExtractedDocument = {
+  fileName: "paper.pdf",
+  mimeType: "application/pdf",
+  pageCount: 1,
+  pages: [{ pageNumber: 1, blocks: [{ kind: "text", text: paperText }] }],
+  warnings: [],
+  metadata: { provider: "mock", model: "mock", durationMs: 20 }
+};
+
+const extractedSource: PaperAnalysisSource = {
+  kind: "extracted_document",
+  document: extractedDocument
+};
 
 const testAnalysis: PaperAnalysis = {
   id: "analysis_1",
@@ -242,12 +263,33 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    await expect(client.analyze(paperText.repeat(4))).resolves.toEqual(testAnalysis);
+    await expect(client.analyze(rawTextSource(paperText.repeat(4)))).resolves.toEqual(testAnalysis);
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "full", text: paperText.repeat(4) })
+      body: JSON.stringify({ mode: "full", source: rawTextSource(paperText.repeat(4)) })
+    });
+  });
+
+  it("accepts page provenance on canonical blocks in a full analysis response", async () => {
+    const analysisWithPageProvenance = {
+      ...testAnalysis,
+      document: {
+        ...testAnalysis.document,
+        blocks: [{ ...testAnalysis.document.blocks[0], pageNumber: 1 }]
+      }
+    };
+    const fetcher = vi.fn(async () =>
+      Response.json({ kind: "full", analysis: analysisWithPageProvenance }, { status: 200 })
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.analyze(extractedSource)).resolves.toEqual(analysisWithPageProvenance);
+    expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "full", source: extractedSource })
     });
   });
 
@@ -257,13 +299,33 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    await expect(client.retryStage(paperText.repeat(4), "arguments")).resolves.toEqual(
+    await expect(
+      client.retryStage(rawTextSource(paperText.repeat(4)), "arguments")
+    ).resolves.toEqual(testArgumentPatch);
+    expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "stage",
+        source: rawTextSource(paperText.repeat(4)),
+        stage: "arguments"
+      })
+    });
+  });
+
+  it("posts the exact extracted source for a browser stage retry", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ kind: "stage", patch: testArgumentPatch }, { status: 200 })
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.retryStage(extractedSource, "arguments")).resolves.toEqual(
       testArgumentPatch
     );
     expect(fetcher).toHaveBeenCalledWith("/api/papers/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "stage", text: paperText.repeat(4), stage: "arguments" })
+      body: JSON.stringify({ mode: "stage", source: extractedSource, stage: "arguments" })
     });
   });
 
@@ -273,7 +335,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    await expect(client.retryStage(paperText.repeat(4), "concepts")).rejects.toThrow(
+    await expect(client.retryStage(rawTextSource(paperText.repeat(4)), "concepts")).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
   });
@@ -290,9 +352,9 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    await expect(client.retryStage(paperText.repeat(4), "arguments")).rejects.toThrow(
-      "The paper analysis service returned an invalid response."
-    );
+    await expect(
+      client.retryStage(rawTextSource(paperText.repeat(4)), "arguments")
+    ).rejects.toThrow("The paper analysis service returned an invalid response.");
   });
 
   it("rejects reasoning content nested in an otherwise valid full analysis", async () => {
@@ -308,7 +370,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.analyze(paperText.repeat(4));
+    const request = client.analyze(rawTextSource(paperText.repeat(4)));
     await expect(request).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
@@ -331,7 +393,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.retryStage(paperText.repeat(4), "arguments");
+    const request = client.retryStage(rawTextSource(paperText.repeat(4)), "arguments");
     await expect(request).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
@@ -348,7 +410,13 @@ describe("PaperAnalysisClient", () => {
             ...testAnalysis,
             document: {
               ...testAnalysis.document,
-              blocks: [{ ...testAnalysis.document.blocks[0], unexpected_detail: rawMarker }]
+              blocks: [
+                {
+                  ...testAnalysis.document.blocks[0],
+                  pageNumber: 1,
+                  unexpected_detail: rawMarker
+                }
+              ]
             }
           }
         },
@@ -357,7 +425,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.analyze(paperText.repeat(4));
+    const request = client.analyze(rawTextSource(paperText.repeat(4)));
     await expect(request).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
@@ -373,7 +441,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.analyze(paperText.repeat(4));
+    const request = client.analyze(rawTextSource(paperText.repeat(4)));
     await expect(request).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
@@ -395,7 +463,7 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    await expect(client.analyze(paperText.repeat(4))).rejects.toThrow(
+    await expect(client.analyze(rawTextSource(paperText.repeat(4)))).rejects.toThrow(
       "The paper analysis service returned an invalid response."
     );
   });
@@ -415,9 +483,37 @@ describe("PaperAnalysisClient", () => {
     );
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.analyze(paperText.repeat(4));
-    await expect(request).rejects.toThrow("Paste at least 200 characters of paper text.");
+    const request = client.analyze(rawTextSource(paperText.repeat(4)));
+    await expect(request).rejects.toMatchObject({
+      name: "PaperAnalysisClientError",
+      code: "PAPER_TOO_SHORT",
+      retryable: false,
+      message: "Paste at least 200 characters of paper text."
+    });
     await expect(request).rejects.not.toThrow(/raw server marker|reasoning_content/);
+  });
+
+  it("preserves retryable analysis error metadata from the public response", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          error: {
+            code: "PROVIDER_TIMEOUT",
+            message: "private upstream timeout marker",
+            retryable: true
+          }
+        },
+        { status: 504 }
+      )
+    );
+    const client = createHttpPaperAnalysisClient(fetcher);
+
+    await expect(client.analyze(extractedSource)).rejects.toMatchObject({
+      name: "PaperAnalysisClientError",
+      code: "PROVIDER_TIMEOUT",
+      retryable: true,
+      message: "The analysis provider timed out."
+    });
   });
 
   it("redacts transport failure details", async () => {
@@ -426,7 +522,7 @@ describe("PaperAnalysisClient", () => {
     });
     const client = createHttpPaperAnalysisClient(fetcher);
 
-    const request = client.analyze(paperText.repeat(4));
+    const request = client.analyze(rawTextSource(paperText.repeat(4)));
     await expect(request).rejects.toThrow("Unable to reach the paper analysis service.");
     await expect(request).rejects.not.toThrow(/network raw body|reasoning_content|secret/);
   });
@@ -441,8 +537,116 @@ describe("usePaperWorkspace", () => {
 
     expect(result.current.state.mode).toBe("workspace");
     expect(result.current.state.analysis).toEqual(testAnalysis);
+    expect(result.current.state.analysisSource).toEqual(rawTextSource(paperText));
     expect(dependencies.analysisClient.analyze).toHaveBeenCalledOnce();
-    expect(dependencies.analysisClient.analyze).toHaveBeenCalledWith(paperText);
+    expect(dependencies.analysisClient.analyze).toHaveBeenCalledWith(rawTextSource(paperText));
+  });
+
+  it("analyzes and retains an exact extracted-document source", async () => {
+    const dependencies = createDependencies();
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    let outcome!: { ok: boolean; message?: string };
+    await act(async () => {
+      outcome = await result.current.analyzeSource(extractedSource);
+    });
+
+    expect(outcome).toEqual({ ok: true });
+    expect(dependencies.analysisClient.analyze).toHaveBeenCalledWith(extractedSource);
+    expect(result.current.state.analysisSource).toBe(extractedSource);
+    expect(result.current.state.analysis).toEqual(testAnalysis);
+  });
+
+  it("reuses the retained extracted document for stage retry", async () => {
+    const dependencies = createDependencies();
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+    await act(async () => {
+      await result.current.analyzeSource(extractedSource);
+    });
+
+    await act(async () => {
+      await result.current.retryAnalysisStage("arguments");
+    });
+
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(
+      extractedSource,
+      "arguments"
+    );
+    expect(result.current.state.analysisSource).toBe(extractedSource);
+  });
+
+  it("returns safe analysis failure details to the import coordinator", async () => {
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze).mockRejectedValueOnce(
+      new PaperAnalysisClientError("PROVIDER_TIMEOUT", "The analysis provider timed out.", true)
+    );
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    let outcome!: {
+      ok: boolean;
+      code?: string;
+      message?: string;
+      retryable?: boolean;
+    };
+    await act(async () => {
+      outcome = await result.current.analyzeSource(extractedSource);
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      code: "PROVIDER_TIMEOUT",
+      message: "The analysis provider timed out.",
+      retryable: true
+    });
+    expect(result.current.state.analysisSource).toBeNull();
+  });
+
+  it("waits for the import coordinator before navigating to a successful workspace", async () => {
+    const dependencies = createDependencies();
+    const allowNavigation = createDeferred<boolean>();
+    const beforeNavigate = vi.fn(() => allowNavigation.promise);
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    let request!: Promise<{ ok: boolean }>;
+    act(() => {
+      request = result.current.analyzeSource(extractedSource, { beforeNavigate });
+    });
+    await act(async () => Promise.resolve());
+
+    expect(beforeNavigate).toHaveBeenCalledOnce();
+    expect(result.current.state).toMatchObject({ mode: "import", status: "analyzing" });
+
+    await act(async () => {
+      allowNavigation.resolve(true);
+      await request;
+    });
+    expect(result.current.state).toMatchObject({ mode: "workspace", status: "ready" });
+  });
+
+  it("does not commit an extracted analysis after its coordinating signal aborts", async () => {
+    const pending = createDeferred<PaperAnalysis>();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.analysisClient.analyze).mockReset().mockReturnValueOnce(pending.promise);
+    const controller = new AbortController();
+    const { result } = renderHook(() => usePaperWorkspace(dependencies));
+
+    let request!: Promise<{ ok: boolean; message?: string }>;
+    act(() => {
+      request = result.current.analyzeSource(extractedSource, { signal: controller.signal });
+    });
+    act(() => controller.abort());
+    await expect(request).resolves.toEqual({ ok: false, aborted: true });
+
+    await act(async () => {
+      pending.resolve(testAnalysis);
+      await Promise.resolve();
+    });
+    expect(result.current.state).toMatchObject({
+      mode: "import",
+      status: "idle",
+      analysis: null,
+      analysisSource: null
+    });
   });
 
   it("retries only the selected stage and commits its validated patch", async () => {
@@ -458,7 +662,10 @@ describe("usePaperWorkspace", () => {
 
     expect(applied).toBe(true);
     expect(dependencies.analysisClient.retryStage).toHaveBeenCalledOnce();
-    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(paperText, "arguments");
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(
+      rawTextSource(paperText),
+      "arguments"
+    );
     expect(result.current.state.analysis?.overview).toEqual(testAnalysis.overview);
     expect(result.current.state.analysis?.argumentNodes).toEqual(testArgumentPatch.argumentNodes);
     expect(result.current.state.retryingAnalysisStage).toBeNull();
@@ -596,7 +803,10 @@ describe("usePaperWorkspace", () => {
 
     await expect(overviewRequest).resolves.toBe(false);
     expect(dependencies.analysisClient.retryStage).toHaveBeenCalledOnce();
-    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(paperText, "arguments");
+    expect(dependencies.analysisClient.retryStage).toHaveBeenCalledWith(
+      rawTextSource(paperText),
+      "arguments"
+    );
     expect(result.current.state.retryingAnalysisStage).toBe("arguments");
 
     await act(async () => {

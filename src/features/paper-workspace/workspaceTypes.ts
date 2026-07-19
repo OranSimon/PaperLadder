@@ -11,6 +11,7 @@ import type {
   RetryableAnalysisStage,
   SourceAnchor
 } from "@/modules/paper-analysis/types";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
 
 export type AnalysisTab = "overview" | "arguments" | "concepts" | "interactions";
 export type SidebarMode = "analysis" | "inquiry";
@@ -28,6 +29,7 @@ export interface WorkspaceState {
   status: "idle" | "analyzing" | "answering" | "ready" | "error";
   paperText: string;
   analysis: PaperAnalysis | null;
+  analysisSource: PaperAnalysisSource | null;
   retryingAnalysisStage: RetryableAnalysisStage | null;
   activeSectionId: string | null;
   activeTab: AnalysisTab;
@@ -45,7 +47,8 @@ export interface WorkspaceState {
 export type WorkspaceAction =
   | { type: "paperTextChanged"; value: string }
   | { type: "analysisStarted" }
-  | { type: "analysisSucceeded"; analysis: PaperAnalysis }
+  | { type: "analysisCancelled" }
+  | { type: "analysisSucceeded"; analysis: PaperAnalysis; source: PaperAnalysisSource }
   | { type: "analysisFailed"; message: string }
   | { type: "analysisStageRetryStarted"; stage: RetryableAnalysisStage }
   | { type: "analysisStageRetrySucceeded"; patch: AnalysisStagePatch }

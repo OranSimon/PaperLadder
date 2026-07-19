@@ -5,6 +5,7 @@ import type {
   PaperAnalysis,
   SourceAnchor
 } from "@/modules/paper-analysis/types";
+import type { PaperAnalysisSource } from "@/modules/paper-ingestion/analysisSource";
 import { initialWorkspaceState, workspaceReducer } from "../workspaceReducer";
 import {
   createPaperSectionViewModels,
@@ -18,6 +19,11 @@ const source: SourceAnchor = {
   startOffset: 0,
   endOffset: 9,
   selectedText: "Attention"
+};
+
+const analysisSource: PaperAnalysisSource = {
+  kind: "raw_text",
+  text: "Paper source text with enough detail for a grounded analysis request."
 };
 
 const analysis: PaperAnalysis = {
@@ -178,7 +184,8 @@ describe("workspaceReducer", () => {
   it("starts a retry without discarding successful or failed-stage data", () => {
     const ready = workspaceReducer(initialWorkspaceState, {
       type: "analysisSucceeded",
-      analysis
+      analysis,
+      source: analysisSource
     });
     const retrying = workspaceReducer(ready, {
       type: "analysisStageRetryStarted",
@@ -205,7 +212,8 @@ describe("workspaceReducer", () => {
   it("merges a successful retry into only the requested stage", () => {
     const ready = workspaceReducer(initialWorkspaceState, {
       type: "analysisSucceeded",
-      analysis
+      analysis,
+      source: analysisSource
     });
     const retrying = workspaceReducer(ready, {
       type: "analysisStageRetryStarted",
@@ -229,7 +237,8 @@ describe("workspaceReducer", () => {
   it("keeps all accepted data when a retry fails and exposes only that retryable stage", () => {
     const ready = workspaceReducer(initialWorkspaceState, {
       type: "analysisSucceeded",
-      analysis
+      analysis,
+      source: analysisSource
     });
     const retrying = workspaceReducer(ready, {
       type: "analysisStageRetryStarted",
@@ -265,7 +274,8 @@ describe("workspaceReducer", () => {
   it("moves an analysis selection into its stable paper context", () => {
     const analyzed = workspaceReducer(initialWorkspaceState, {
       type: "analysisSucceeded",
-      analysis
+      analysis,
+      source: analysisSource
     });
     const selected = workspaceReducer(analyzed, {
       type: "analysisItemSelected",
@@ -422,13 +432,15 @@ describe("workspaceReducer", () => {
 
     const analyzed = workspaceReducer(previousPaperState, {
       type: "analysisSucceeded",
-      analysis: newAnalysis
+      analysis: newAnalysis,
+      source: analysisSource
     });
 
     expect(analyzed).toMatchObject({
       mode: "workspace",
       status: "ready",
       analysis: newAnalysis,
+      analysisSource,
       activeSectionId: "section_2",
       activeTab: "overview",
       annotationVisibility: { concept: true, claim: true, evidence: true },
@@ -440,6 +452,36 @@ describe("workspaceReducer", () => {
       knowledgeCandidates: [],
       error: null
     });
+  });
+
+  it("stores the exact source used by a successful analysis", () => {
+    const analyzed = workspaceReducer(initialWorkspaceState, {
+      type: "analysisSucceeded",
+      analysis,
+      source: analysisSource
+    });
+
+    expect(analyzed.analysisSource).toBe(analysisSource);
+  });
+
+  it("clears an import-mode raw-text source on edits but preserves an open workspace source", () => {
+    const importState = { ...initialWorkspaceState, analysisSource };
+    const workspaceState = {
+      ...initialWorkspaceState,
+      mode: "workspace" as const,
+      status: "ready" as const,
+      analysis,
+      analysisSource
+    };
+
+    expect(
+      workspaceReducer(importState, { type: "paperTextChanged", value: "replacement" })
+        .analysisSource
+    ).toBeNull();
+    expect(
+      workspaceReducer(workspaceState, { type: "paperTextChanged", value: "draft replacement" })
+        .analysisSource
+    ).toBe(analysisSource);
   });
 
   it("marks the matching inquiry when knowledge is saved", () => {

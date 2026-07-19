@@ -15,6 +15,16 @@
   box-sizing: border-box;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 html,
 body {
   min-height: 100%;
@@ -310,6 +320,39 @@ select:focus-visible {
   gap: 10px;
 }
 
+.import-source-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--background);
+  padding: 4px;
+}
+
+.import-source-tabs [role="tab"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.import-source-tabs [role="tab"][aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: 0 1px 4px rgb(34 42 39 / 7%);
+}
+
+.import-source-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.import-source-panel[hidden] {
+  display: none;
+}
+
 .import-form label {
   font-size: 0.88rem;
   font-weight: 700;
@@ -342,6 +385,165 @@ select:focus-visible {
   color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.5;
+}
+
+.pdf-upload-field {
+  display: grid;
+  gap: 9px;
+}
+
+.pdf-drop-target {
+  display: grid;
+  justify-items: center;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--panel));
+  padding: 28px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.pdf-drop-target[data-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.pdf-drop-target[data-dragging="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.pdf-drop-title {
+  margin: 0;
+  font-weight: 750;
+}
+
+.pdf-drop-alternative {
+  margin: 5px 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.pdf-upload-constraints {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.pdf-file-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 3px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.pdf-file-metadata div {
+  display: grid;
+  gap: 2px;
+}
+
+.pdf-file-metadata dt {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pdf-file-metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.import-progress {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 15px;
+}
+
+.import-progress-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.import-progress-list {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-progress-segment {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.25;
+}
+
+.import-progress-track {
+  position: relative;
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.import-progress-segment[data-state="complete"] {
+  color: var(--accent-strong);
+}
+
+.import-progress-segment[data-state="complete"] .import-progress-track {
+  background: var(--accent);
+}
+
+.import-progress-segment[data-state="active"] {
+  color: var(--foreground);
+  font-weight: 700;
+}
+
+.import-progress-segment[data-state="active"] .import-progress-track {
+  background: var(--accent-soft);
+}
+
+.import-progress-segment[data-state="active"] .import-progress-track::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 48%;
+  border-radius: inherit;
+  background: var(--accent);
+  content: "";
+  animation: import-progress-pulse 1.25s ease-in-out infinite alternate;
+}
+
+@keyframes import-progress-pulse {
+  from {
+    transform: translateX(-35%);
+  }
+
+  to {
+    transform: translateX(145%);
+  }
 }
 
 .primary-button {
@@ -898,5 +1100,26 @@ select:focus-visible {
 
   .import-actions button {
     width: 100%;
+  }
+
+  .import-progress-list {
+    grid-auto-flow: row;
+    grid-template-columns: 1fr;
+  }
+
+  .import-progress-segment {
+    grid-template-columns: 56px 1fr;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-drop-target {
+    transition: none;
+  }
+
+  .import-progress-segment[data-state="active"] .import-progress-track::after {
+    animation: none;
+    transform: translateX(55%);
   }
 }

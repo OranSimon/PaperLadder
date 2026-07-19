@@ -36,6 +36,21 @@ describe("paper structure schemas", () => {
     expect(paper.blocks[0].paperId).toBe(paper.id);
   });
 
+  it("accepts an optional one-based page number on canonical blocks", () => {
+    const parsed = paperStructureSchema.parse({
+      ...paper,
+      blocks: [{ ...paper.blocks[0], pageNumber: 2 }]
+    });
+
+    expect(parsed.blocks[0].pageNumber).toBe(2);
+    expect(
+      paperStructureSchema.safeParse({
+        ...paper,
+        blocks: [{ ...paper.blocks[0], pageNumber: 0 }]
+      }).success
+    ).toBe(false);
+  });
+
   it("requires paired offsets", () => {
     expect(
       sourceAnchorSchema.safeParse({

@@ -10,12 +10,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:live:deepseek": "RUN_LIVE_DEEPSEEK_TESTS=1 node --env-file=.env.local ./node_modules/vitest/vitest.mjs run src/server/__tests__/deepSeekAnalysis.live.test.ts",
+    "test:live:mistral-ocr": "RUN_LIVE_MISTRAL_OCR_TESTS=1 node --env-file=.env.local ./node_modules/vitest/vitest.mjs run src/server/__tests__/mistralOcr.live.test.ts",
     "test:watch": "vitest",
     "eval:analysis": "node scripts/evaluate-paper-analysis.mjs",
     "format": "prettier --write ."
   },
   "dependencies": {
     "next": "^15.1.6",
+    "pdf-lib": "^1.17.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^3.24.1"

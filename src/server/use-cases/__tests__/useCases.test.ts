@@ -6,12 +6,17 @@ import type { PaperAnalysisProvider } from "@/modules/paper-analysis/service";
 import type { PaperAnalysis, PaperAnalysisInput } from "@/modules/paper-analysis/types";
 import { LLMProviderError } from "@/modules/llm/errors";
 import { RawTextIngestionService } from "@/modules/paper-ingestion/rawTextIngestionService";
+import {
+  ExtractedDocumentIngestionService,
+  extractedDocumentOriginalText
+} from "@/modules/paper-ingestion/extractedDocumentIngestionService";
+import { extractedDocumentSchema } from "@/modules/document-extraction/schemas";
 import type { PaperIngestionService } from "@/modules/paper-ingestion/types";
 import { ValidationError } from "@/modules/shared/errors";
 import { createPaperAnalysisProvider } from "@/server/analysisComposition";
 import { repositories, resetRepositories } from "@/server/repositories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { analyzePaperText } from "../analyzePaperText";
+import { analyzePaper } from "../analyzePaper";
 import { explainUnfamiliarConcept } from "../explainUnfamiliarConcept";
 import { extractConceptsForPaper } from "../extractConceptsForPaper";
 import { generateReviewCards } from "../generateReviewCards";
@@ -346,6 +351,44 @@ async function makeAnalysisFixture(): Promise<{
   };
 }
 
+function makeExtractedDocument(text = syntheticPaperText) {
+  return extractedDocumentSchema.parse({
+    fileName: "grounded-retrieval.pdf",
+    mimeType: "application/pdf",
+    pageCount: 2,
+    pages: [
+      {
+        pageNumber: 1,
+        blocks: [
+          { kind: "title", text: "Grounded Retrieval" },
+          { kind: "title", text: "Abstract" },
+          { kind: "text", text }
+        ]
+      },
+      {
+        pageNumber: 2,
+        blocks: [
+          { kind: "title", text: "1 Introduction" },
+          { kind: "text", text: "Retrieval systems preserve page-level evidence." }
+        ]
+      }
+    ],
+    warnings: [],
+    metadata: { provider: "test", model: "test-model", durationMs: 20 }
+  });
+}
+
+function analysisDependencies(
+  rawTextIngestionService: PaperIngestionService,
+  analysisProvider: PaperAnalysisProvider
+) {
+  return {
+    rawTextIngestionService,
+    extractedDocumentIngestionService: new ExtractedDocumentIngestionService(),
+    analysisProvider
+  };
+}
+
 describe("paper analysis server composition", () => {
   it.each([
     ["test default", { NODE_ENV: "test" }],
@@ -414,10 +457,10 @@ describe("paper analysis server composition", () => {
 });
 
 describe("grounded paper analysis use-cases", () => {
-  it("ingests before invoking full analysis and returns a useful partial result unchanged", async () => {
+  it("ingests a raw-text source before full analysis and returns a useful partial result unchanged", async () => {
     const { analysis } = await makeAnalysisFixture();
     const events: string[] = [];
-    const ingestionService: PaperIngestionService = {
+    const rawTextIngestionService: PaperIngestionService = {
       ingest: vi.fn(async () => {
         events.push("ingest");
         return analysis.document;
@@ -440,13 +483,17 @@ describe("grounded paper analysis use-cases", () => {
       analyzeStage: vi.fn()
     };
 
-    const result = await analyzePaperText(
-      { mode: "full", text: syntheticPaperText },
-      { ingestionService, analysisProvider }
+    const result = await analyzePaper(
+      { mode: "full", source: { kind: "raw_text", text: syntheticPaperText } },
+      {
+        rawTextIngestionService,
+        extractedDocumentIngestionService: new ExtractedDocumentIngestionService(),
+        analysisProvider
+      }
     );
 
     expect(events).toEqual(["ingest", "analyze"]);
-    expect(ingestionService.ingest).toHaveBeenCalledWith({
+    expect(rawTextIngestionService.ingest).toHaveBeenCalledWith({
       kind: "raw_text",
       text: syntheticPaperText
     });
@@ -460,11 +507,11 @@ describe("grounded paper analysis use-cases", () => {
     );
   });
 
-  it("ingests before invoking only the requested retry stage", async () => {
+  it("ingests a raw-text source before invoking only the requested retry stage", async () => {
     const { analysis, input } = await makeAnalysisFixture();
     const patch = await new MockPaperAnalysisProvider().analyzeStage(input, "arguments");
     const events: string[] = [];
-    const ingestionService: PaperIngestionService = {
+    const rawTextIngestionService: PaperIngestionService = {
       ingest: vi.fn(async () => {
         events.push("ingest");
         return analysis.document;
@@ -479,8 +526,16 @@ describe("grounded paper analysis use-cases", () => {
     };
 
     const result = await retryPaperAnalysisStage(
-      { mode: "stage", text: syntheticPaperText, stage: "arguments" },
-      { ingestionService, analysisProvider }
+      {
+        mode: "stage",
+        source: { kind: "raw_text", text: syntheticPaperText },
+        stage: "arguments"
+      },
+      {
+        rawTextIngestionService,
+        extractedDocumentIngestionService: new ExtractedDocumentIngestionService(),
+        analysisProvider
+      }
     );
 
     expect(events).toEqual(["ingest", "analyzeStage"]);
@@ -492,30 +547,108 @@ describe("grounded paper analysis use-cases", () => {
     expect(result).toEqual(patch);
   });
 
+  it("selects extracted-document ingestion for full analysis and preserves page numbers", async () => {
+    const document = makeExtractedDocument();
+    const rawTextIngestionService = { ingest: vi.fn() };
+    const extractedDocumentIngestionService = new ExtractedDocumentIngestionService();
+    const extractedIngest = vi.spyOn(extractedDocumentIngestionService, "ingest");
+    const analysisProvider = new MockPaperAnalysisProvider();
+    const analyze = vi.spyOn(analysisProvider, "analyze");
+
+    const result = await analyzePaper(
+      { mode: "full", source: { kind: "extracted_document", document } },
+      { rawTextIngestionService, extractedDocumentIngestionService, analysisProvider }
+    );
+
+    expect(rawTextIngestionService.ingest).not.toHaveBeenCalled();
+    expect(extractedIngest).toHaveBeenCalledOnce();
+    expect(extractedIngest).toHaveBeenCalledWith(document);
+    expect(analyze).toHaveBeenCalledWith({
+      paper: result.document,
+      originalText: extractedDocumentOriginalText(document)
+    });
+    expect(result.document.blocks.map((block) => block.pageNumber)).toEqual([1, 1, 1, 2, 2]);
+  });
+
+  it("selects extracted-document ingestion for a stage retry and preserves generated text", async () => {
+    const document = makeExtractedDocument();
+    const rawTextIngestionService = { ingest: vi.fn() };
+    const extractedDocumentIngestionService = new ExtractedDocumentIngestionService();
+    const extractedIngest = vi.spyOn(extractedDocumentIngestionService, "ingest");
+    const analysisProvider = new MockPaperAnalysisProvider();
+    const analyzeStage = vi.spyOn(analysisProvider, "analyzeStage");
+
+    const result = await retryPaperAnalysisStage(
+      {
+        mode: "stage",
+        source: { kind: "extracted_document", document },
+        stage: "arguments"
+      },
+      { rawTextIngestionService, extractedDocumentIngestionService, analysisProvider }
+    );
+
+    expect(rawTextIngestionService.ingest).not.toHaveBeenCalled();
+    expect(extractedIngest).toHaveBeenCalledOnce();
+    expect(analyzeStage).toHaveBeenCalledWith(
+      {
+        paper: expect.objectContaining({
+          blocks: expect.arrayContaining([expect.objectContaining({ pageNumber: 2 })])
+        }),
+        originalText: extractedDocumentOriginalText(document)
+      },
+      "arguments"
+    );
+    expect(result.stage).toBe("arguments");
+  });
+
   it("rejects too-short input before ingestion", async () => {
-    const ingestionService = { ingest: vi.fn() };
+    const rawTextIngestionService = { ingest: vi.fn() };
+    const extractedDocumentIngestionService = new ExtractedDocumentIngestionService();
+    const extractedIngest = vi.spyOn(extractedDocumentIngestionService, "ingest");
     const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
 
     await expect(
-      analyzePaperText({ mode: "full", text: "short" }, { ingestionService, analysisProvider })
+      analyzePaper(
+        { mode: "full", source: { kind: "raw_text", text: "short" } },
+        { rawTextIngestionService, extractedDocumentIngestionService, analysisProvider }
+      )
     ).rejects.toMatchObject({ code: "PAPER_TOO_SHORT", retryable: false });
-    expect(ingestionService.ingest).not.toHaveBeenCalled();
+    expect(rawTextIngestionService.ingest).not.toHaveBeenCalled();
+    expect(extractedIngest).not.toHaveBeenCalled();
     expect(analysisProvider.analyze).not.toHaveBeenCalled();
   });
 
-  it("rejects oversized input before ingestion or provider access", async () => {
-    const ingestionService = { ingest: vi.fn() };
-    const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
+  it.each(["full", "stage"] as const)(
+    "applies the 200,000-token budget to generated extracted-document text for %s analysis",
+    async (mode) => {
+      const document = makeExtractedDocument("x".repeat(800_001));
+      const rawTextIngestionService = { ingest: vi.fn() };
+      const extractedDocumentIngestionService = new ExtractedDocumentIngestionService();
+      const extractedIngest = vi.spyOn(extractedDocumentIngestionService, "ingest");
+      const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
 
-    await expect(
-      retryPaperAnalysisStage(
-        { mode: "stage", text: "x".repeat(800_001), stage: "overview" },
-        { ingestionService, analysisProvider }
-      )
-    ).rejects.toMatchObject({ code: "PAPER_TOO_LARGE", retryable: false });
-    expect(ingestionService.ingest).not.toHaveBeenCalled();
-    expect(analysisProvider.analyzeStage).not.toHaveBeenCalled();
-  });
+      const request =
+        mode === "full"
+          ? analyzePaper(
+              { mode, source: { kind: "extracted_document", document } },
+              { rawTextIngestionService, extractedDocumentIngestionService, analysisProvider }
+            )
+          : retryPaperAnalysisStage(
+              {
+                mode,
+                source: { kind: "extracted_document", document },
+                stage: "overview"
+              },
+              { rawTextIngestionService, extractedDocumentIngestionService, analysisProvider }
+            );
+
+      await expect(request).rejects.toMatchObject({ code: "PAPER_TOO_LARGE", retryable: false });
+      expect(rawTextIngestionService.ingest).not.toHaveBeenCalled();
+      expect(extractedIngest).toHaveBeenCalledOnce();
+      expect(analysisProvider.analyze).not.toHaveBeenCalled();
+      expect(analysisProvider.analyzeStage).not.toHaveBeenCalled();
+    }
+  );
 
   it("rejects oversized default-wired input before loading provider configuration", async () => {
     vi.stubEnv("PAPERLADDER_LLM_PROVIDER", "deepseek");
@@ -523,7 +656,10 @@ describe("grounded paper analysis use-cases", () => {
 
     try {
       await expect(
-        analyzePaperText({ mode: "full", text: "x".repeat(800_001) })
+        analyzePaper({
+          mode: "full",
+          source: { kind: "raw_text", text: "x".repeat(800_001) }
+        })
       ).rejects.toMatchObject({ code: "PAPER_TOO_LARGE", retryable: false });
     } finally {
       vi.unstubAllEnvs();
@@ -538,9 +674,9 @@ describe("grounded paper analysis use-cases", () => {
     };
     const analysisProvider = { analyze: vi.fn(), analyzeStage: vi.fn() };
 
-    const error = await analyzePaperText(
-      { mode: "full", text: syntheticPaperText },
-      { ingestionService, analysisProvider }
+    const error = await analyzePaper(
+      { mode: "full", source: { kind: "raw_text", text: syntheticPaperText } },
+      analysisDependencies(ingestionService, analysisProvider)
     ).catch((caught: unknown) => caught);
 
     expect(error).toMatchObject({
@@ -571,9 +707,9 @@ describe("grounded paper analysis use-cases", () => {
       analyzeStage: vi.fn()
     };
 
-    const error = await analyzePaperText(
-      { mode: "full", text: syntheticPaperText },
-      { ingestionService, analysisProvider }
+    const error = await analyzePaper(
+      { mode: "full", source: { kind: "raw_text", text: syntheticPaperText } },
+      analysisDependencies(ingestionService, analysisProvider)
     ).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(PaperAnalysisError);
@@ -598,9 +734,9 @@ describe("grounded paper analysis use-cases", () => {
     };
 
     await expect(
-      analyzePaperText(
-        { mode: "full", text: syntheticPaperText },
-        { ingestionService, analysisProvider }
+      analyzePaper(
+        { mode: "full", source: { kind: "raw_text", text: syntheticPaperText } },
+        analysisDependencies(ingestionService, analysisProvider)
       )
     ).rejects.toBe(expected);
   });
@@ -615,15 +751,19 @@ describe("grounded paper analysis use-cases", () => {
     };
 
     await expect(
-      analyzePaperText(
-        { mode: "full", text: syntheticPaperText },
-        { ingestionService, analysisProvider: mismatchedProvider }
+      analyzePaper(
+        { mode: "full", source: { kind: "raw_text", text: syntheticPaperText } },
+        analysisDependencies(ingestionService, mismatchedProvider)
       )
     ).rejects.toMatchObject({ code: "PROVIDER_UPSTREAM" });
     await expect(
       retryPaperAnalysisStage(
-        { mode: "stage", text: syntheticPaperText, stage: "concepts" },
-        { ingestionService, analysisProvider: mismatchedProvider }
+        {
+          mode: "stage",
+          source: { kind: "raw_text", text: syntheticPaperText },
+          stage: "concepts"
+        },
+        analysisDependencies(ingestionService, mismatchedProvider)
       )
     ).rejects.toMatchObject({ code: "PROVIDER_UPSTREAM" });
   });
@@ -641,8 +781,12 @@ describe("grounded paper analysis use-cases", () => {
     };
 
     const error = await retryPaperAnalysisStage(
-      { mode: "stage", text: syntheticPaperText, stage: "arguments" },
-      { ingestionService, analysisProvider }
+      {
+        mode: "stage",
+        source: { kind: "raw_text", text: syntheticPaperText },
+        stage: "arguments"
+      },
+      analysisDependencies(ingestionService, analysisProvider)
     ).catch((caught: unknown) => caught);
 
     expect(error).toMatchObject({

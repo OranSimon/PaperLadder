@@ -1,4 +1,5 @@
 import { conceptSchema } from "@/modules/concept-extraction/schemas";
+import { paperAnalysisSourceSchema } from "@/modules/paper-ingestion/analysisSource";
 import { paperIngestionInputSchema } from "@/modules/paper-ingestion/schemas";
 import {
   analysisStagePatchSchema,
@@ -24,14 +25,14 @@ export const ingestPaperTextInputSchema = z.object({
 export const fullAnalysisRequestSchema = z
   .object({
     mode: z.literal("full"),
-    text: paperIngestionInputSchema.shape.text.min(200)
+    source: paperAnalysisSourceSchema
   })
   .strict();
 
 export const stageAnalysisRequestSchema = z
   .object({
     mode: z.literal("stage"),
-    text: paperIngestionInputSchema.shape.text.min(200),
+    source: paperAnalysisSourceSchema,
     stage: retryableAnalysisStageSchema
   })
   .strict();
