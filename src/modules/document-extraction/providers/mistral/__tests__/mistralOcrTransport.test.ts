@@ -42,7 +42,7 @@ const uploadedFileResponse = {
   created_at: 1_700_000_000,
   filename: "paper.pdf",
   purpose: "ocr",
-  sample_type: null,
+  sample_type: "ocr_input",
   source: "upload",
   deleted: false,
   num_lines: null,

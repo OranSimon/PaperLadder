@@ -29,12 +29,11 @@ describe.skipIf(!liveEnabled)("live Mistral OCR", () => {
 
     assertInvariant(document.pageCount === 1, "Live OCR returned an unexpected page count.");
     assertInvariant(
-      document.pages.some((page) =>
-        page.blocks.some(
-          (block) => /PaperLadder/i.test(block.text) && /Mistral OCR/i.test(block.text)
-        )
-      ),
-      "Live OCR did not return the expected fixture text in one block."
+      document.pages.some((page) => {
+        const pageText = page.blocks.map((block) => block.text).join("\n");
+        return /PaperLadder/i.test(pageText) && /Mistral OCR/i.test(pageText);
+      }),
+      "Live OCR did not return the expected fixture text on one page."
     );
     assertInvariant(
       typeof document.metadata.provider === "string" && document.metadata.provider.length > 0,

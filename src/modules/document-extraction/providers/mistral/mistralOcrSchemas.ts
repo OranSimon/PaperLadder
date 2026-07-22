@@ -26,7 +26,7 @@ export const mistralFileUploadResponseSchema = z
     filename: z.string().min(1),
     purpose: z.enum(["fine-tune", "batch", "ocr"]),
     sample_type: z
-      .enum(["pretrain", "instruct", "batch_request", "batch_result", "batch_error"])
+      .enum(["pretrain", "instruct", "batch_request", "batch_result", "batch_error", "ocr_input"])
       .nullable(),
     source: z.enum(["upload", "repository", "mistral"]),
     deleted: z.boolean().optional(),
